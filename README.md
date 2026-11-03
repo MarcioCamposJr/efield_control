@@ -31,6 +31,10 @@ replaced by Red Pitaya digital signals without changing the mapping logic.
 - `efield_control/storage.py`: summary CSV and waveform persistence.
 - `efield_control/configuration.py`: typed TOML and environment configuration.
 - `efield_control/calibration.py`: angular and pose calibration transforms.
+- `efield_control/field_processing.py`: shared signed waveform calibration and XYZ transforms.
+- `efield_control/targeting.py`: offline export of single-coil runs to MATLAB calibration.
+- `examples/`: equipment run and connection-check entry points only.
+- `processing/`: offline plots, calibration export and MATLAB lookup-table generation.
 - `efield_control/drivers/robots/elfin/`: self-contained Elfin implementation.
 - `efield_control/drivers/robots/dobot/`: self-contained six-axis Dobot V3
   implementation, using the same robot contract as Elfin.
@@ -38,14 +42,8 @@ replaced by Red Pitaya digital signals without changing the mapping logic.
   project-level Red Pitaya adapters.
 - `efield_control/drivers/stimulators/mtms/`: isolated mTMS API integration.
 - `efield_control/drivers/`: serial controller and simulation adapters.
-- `legacy/post_processing/`: preserved plotting and processing scripts.
-- `legacy/hardware_reference/`: one reference for each previous hardware
-  workflow, retained only for parameters and protocol details.
 - `firmware/arduino_hemispherical_stage/`: uploadable Arduino firmware for the
   two-servo hemispherical mapping stage.
-
-Legacy files are not part of the active application. Hardware reference
-scripts must not be imported because they execute connections at module level.
 
 ## Validation without hardware
 
@@ -54,9 +52,8 @@ uv sync --extra dev
 uv run pytest
 ```
 
-To run legacy plotting and processing scripts, install the analysis dependency
-group with `uv sync --extra dev --extra analysis`. Input paths are still
-configured inside each legacy script.
+For offline plots and calibration export, install the analysis dependency
+group with `uv sync --extra dev --extra analysis` and use the `processing/` commands.
 
 The centering tests use a Gaussian field with a known center to validate the
 search without moving real hardware. `examples/center_sensor.py` runs real
@@ -270,32 +267,173 @@ the configured pulse source, saving the summary, waveforms, and resolved setting
 Plot a completed or interrupted circular run using its results directory:
 
 ```bash
-python examples/plot_circular.py data/circular_YYYYMMDD_HHMMSS
+python processing/plot_circular.py data/circular_YYYYMMDD_HHMMSS
 ```
 
 This writes `circular_map.png` beside `summary.csv`, with three panels showing
-CH1 peak-to-peak, CH2 peak-to-peak, and combined magnitude in volts at each measured
-logical base/inclination angle. Each panel has its own color scale; missing points
-are not interpolated. The script also accepts the `summary.csv` path directly.
+local CH1 peak-to-peak, local CH2 peak-to-peak, and the combined p-p index at each
+measured logical base/inclination angle. Each channel uses its recorded effective
+length and analog gain to display V/m. The combined index is the hypotenuse of
+these two calibrated p-p amplitudes; it combines channel extrema and is not an
+instantaneous vector magnitude. Channels are in the moving
+sensor frame. Each panel has its own color scale; missing points are not
+interpolated. The script also accepts the `summary.csv` path directly.
 It opens no hardware and requires Matplotlib from the optional analysis group
 (`python -m pip install -e ".[analysis]"`, or `uv sync --extra analysis`).
-This is an angular point map, not a reconstructed 3D shell or electric field in V/m.
+This is an angular amplitude diagnostic; it does not reconstruct field directions.
+
+View the spherical shell as a circular disk with orthographic projection:
+
+```bash
+python processing/plot_circular_shell.py data/circular_YYYYMMDD_HHMMSS
+```
+
+This saves `circular_shell.png` with fixed-frame `E_x`, `E_y`, and tangential
+`|E|` in V/m, plus sparse projected vectors in the magnitude panel. The magnitude
+includes the reconstructed `E_z`, even though arrows show only X/Y. Axes use mm
+on the recorded physical-radius shell, with a 30-degree angular grid (75 mm by default).
+
+Base is azimuth about Z; inclination tilts from +Z toward +X when base is zero.
+Both logical angles must be within `[-90, 90]` degrees. Coordinates are
+`x/R = sin(inclination) * cos(base)` and `y/R = sin(inclination) * sin(base)`.
+Every zero-inclination measurement is at the center, regardless of base angle.
+The default channel convention is CH1 along increasing inclination and CH2
+along the transported perpendicular tangent. Configure `ch1_axis` and each
+channel polarity in `[field_processing]` to match the actual wiring.
+At positive inclination, CH2 points along increasing azimuth. Local signed components
+are rotated with `R_z(base) R_y(inclination) [E1, E2, 0]` before interpolation.
+This convention must be checked against the actual channel wiring: swapping
+channels without correcting polarity can reflect directions, not just rotate them.
+
+Saved waveforms are required (`storage.save_waveforms=true`). The configured
+initial buffer fraction must precede the pulse; its median is subtracted as a
+baseline. Each signed channel uses its own effective length, gain and polarity. The default common time is the instantaneous `|E|` peak of
+the stored waveform at the position with the largest summary p-p index. All
+positions are sampled at that same buffer time, using linear time interpolation;
+times outside a waveform are rejected. Captures must share trigger timing and
+buffer placement. A chosen pulse phase can be selected explicitly:
+
+```bash
+python processing/plot_circular_shell.py data/circular_YYYYMMDD_HHMMSS --time-us 530
+```
+
+The time is in microseconds from the buffer start, not from the trigger.
+Coincident physical positions are averaged in the fixed frame. Fixed XYZ
+components are interpolated linearly only inside the measured physical XY convex
+hull, projected back onto the spherical tangent plane, and then used to compute
+`|E|`. Missing regions outside that hull stay empty. If angular or physical
+coverage does not span an area, only measured positions are plotted. Arrow
+origins stay at least `0.2 R` (15 mm) apart on screen. The script accepts
+`summary.csv` directly and uses the same optional Matplotlib dependency,
+without opening hardware. Use `plot_circular.py` for summary-only runs.
 
 Overlay the stored time series from all circular coordinates in three panels:
 
 ```bash
-python examples/plot_circular_waveforms.py data/circular_YYYYMMDD_HHMMSS
+python processing/plot_circular_waveforms.py data/circular_YYYYMMDD_HHMMSS
 ```
 
-This saves `circular_waveforms.png` with CH1, CH2, and instantaneous
-`sqrt(CH1(t)^2 + CH2(t)^2)` in volts. Every coordinate has the same color across
-panels, with a spatial color key on the right. Logical `(0, 0)` is black and thicker
-when measured; other colors get lighter with Euclidean distance in the angular
-coordinate plane, with hue indicating direction. Missing coordinates are not
-invented. Time is in microseconds from the saved buffer start, without trigger
-alignment or filtering. Requires saved waveforms (`[storage].save_waveforms=true`);
+This saves `circular_waveforms.png` with signed local `E1`, `E2`, and instantaneous
+`sqrt(E1(t)^2 + E2(t)^2)` in V/m. It uses the same recorded baseline, sensor
+lengths, gains and wiring polarities as the shell plot. Every physical
+position has the same color across panels, with a projected physical-radius shell color
+key on the right. All zero-inclination captures are black and thicker, including
+different base orientations. Other colors get lighter toward the rim, with hue
+indicating projected direction. Missing coordinates are not invented. Time is
+in microseconds from the saved buffer start, without trigger alignment or
+filtering. Requires saved waveforms (`[storage].save_waveforms=true`);
 with repeated acquisitions, only the last waveform at each point was stored,
 whereas the summary contains median metrics. Copied run folders are supported.
+
+## Offline calibration and targeting tables
+
+All processing lives in `processing/`; `examples/` contains only equipment run
+and connection-check entry points. The processing commands never connect to hardware.
+Install the existing analysis extra with `uv sync --extra dev --extra analysis`.
+
+`[field_processing]` in `config/default.toml` records the probe-tip radius,
+effective length and analog gain of each channel, wiring polarities, CH1 tangent
+axis, and pre-pulse baseline fraction. New acquisitions include these values in
+`resolved_config.json`. Plots use that saved calibration; pass `--config PATH`
+to explicitly override it. Older plots without calibration metadata use the
+historical defaults, which must be checked before interpreting their V/m values.
+
+Acquire one map per mTMS channel with the same physical origin, mounting, grid,
+trigger timing and pulse waveform. Keep `save_waveforms=true`. For the current
+backend, provide channels **0 through 4**. The exporter also supports other channel
+counts for calibration, but the backend table generator deliberately requires five.
+
+Export the signed vectors at a **chosen common time from buffer start**:
+
+```powershell
+python processing/export_targeting_calibration.py data/coil0 data/coil1 data/coil2 data/coil3 data/coil4 --time-us 530 --output calibration.mat
+```
+
+530 us is only an example: select a pulse phase after the baseline from your
+waveform plot and confirm trigger alignment. The exporter never selects a separate
+peak for each coil. Older acquisitions without saved `[field_processing]` require
+`--config config/default.toml` (or another explicit processing TOML).
+
+The export checks matching physical positions, acquisition timing and calibration,
+sorts the hardware channel indices, merges coincident positions after XYZ rotation,
+and normalizes different reference voltages and reversed acquisition pulses to the
+positive default pulse polarity. It uses the **last stored waveform** at each point;
+summary medians do not reconstruct discarded repetitions. Voltage proportionality,
+physical channel orientation and pulse alignment still need experimental validation.
+No extrapolation or plot interpolation enters the exported calibration.
+
+`calibration.mat` contains `pos` (N x 3, metres), `fieldData` (N x 3 x coils, V/m),
+`load_voltage` (volts), `radius_m`, `channels` and `provenance_json`. Existing outputs
+are never overwritten. The voltage is the API's recorded requested capacitor voltage,
+not an independent voltage measurement.
+
+Use MATLAB and the original targeting repository to compute a small preview first:
+
+```matlab
+addpath('C:/Repositorios/efield_control/processing');
+targeting = 'G:/Meu Drive/targeting'; % use the actual checkout on the MATLAB host
+positions = -1:1;
+angles = [0,90];
+generate_targeting_table('calibration.mat', targeting, 'preview_genetic.csv', positions, angles, 'GA');
+generate_targeting_table('calibration.mat', targeting, 'preview_least-squares.csv', positions, angles, 'LSQ');
+```
+
+GA requires the MATLAB Global Optimization Toolbox and the existing optimizer.
+LSQ requires the targeting repository's tmslib/lmk dependencies. The generator
+reuses these algorithms; it does not replace them with a different Python solver.
+The LSQ reference model uses the physical radius; geometry passed to the old 70-mm
+helpers is normalized consistently while measured field values remain unchanged.
+Errors are reported back in physical millimetres. No edits to the targeting checkout
+are required.
+
+Each target is checked against measured coverage, finite outputs, a field maximum
+within 5 mm, and default error limits of **0.5 mm and 5 degrees**. An optional final
+argument `[location_mm, direction_deg]` changes those two error limits explicitly.
+The generator always writes `<output>.errors.csv`; if any target fails, it does
+**not** publish a backend CSV. A missing dependency fails before optimization.
+
+After validating preview predictions on the bench, the current backend grid is
+`positions=-18:18` and `angles=0:359`: **492840 rows per algorithm**. Generate the
+two files using the actual `COIL_ARRAY` name:
+
+```matlab
+generate_targeting_table('calibration.mat', targeting, 'MY_COIL_ARRAY_genetic.csv', -18:18, 0:359, 'GA');
+generate_targeting_table('calibration.mat', targeting, 'MY_COIL_ARRAY_least-squares.csv', -18:18, 0:359, 'LSQ');
+```
+
+These CSVs have **no header**, with `x,y,angle,V1,V2,V3,V4,V5`; voltages are signed
+capacitor volts **per 1 V/m**. A small preview must never replace a full backend
+lookup table. This code neither copies tables to the backend nor deploys them.
+The current backend expects both algorithms' files under `src/targeting/data/`;
+rebuild its targeting image after replacing validated files.
+
+Run the Python suite with `uv run pytest`. The MATLAB contract/geometry self-check
+uses a stub optimizer and does not validate numerical convergence of GA or LSQ:
+
+```matlab
+addpath('C:/Repositorios/efield_control/tests');
+test_targeting_pipeline(targeting);
+```
 
 Alternative files can be selected before the subcommand:
 
