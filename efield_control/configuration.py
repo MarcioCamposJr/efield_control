@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .drivers.robots.common import RobotMotionSettings
+from .field_processing import FieldCalibration
 
 try:
     import tomllib
@@ -202,6 +203,7 @@ class ProjectConfig:
     angular_calibration: "AngularStageCalibration"
     sensor_calibration: "SensorPoseCalibration"
     pulse_test: PulseTestConfig = PulseTestConfig()
+    field_processing: FieldCalibration = FieldCalibration()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -288,6 +290,7 @@ DEFAULTS: dict[str, Any] = {
     "planar_mapping": asdict(PlanarMappingConfig()),
     "circular_mapping": asdict(CircularMappingConfig()),
     "storage": asdict(StorageConfig()),
+    "field_processing": asdict(FieldCalibration()),
 }
 
 ENVIRONMENT_FIELDS: dict[str, tuple[str, str]] = {
@@ -367,6 +370,7 @@ def _build_project_config(
         planar_mapping=PlanarMappingConfig(**values["planar_mapping"]),
         circular_mapping=CircularMappingConfig(**values["circular_mapping"]),
         storage=StorageConfig(**values["storage"]),
+        field_processing=FieldCalibration(**values["field_processing"]),
         angular_calibration=angular_calibration,
         sensor_calibration=sensor_calibration,
     )

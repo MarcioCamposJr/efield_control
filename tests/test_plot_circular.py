@@ -2,10 +2,11 @@ import csv
 from unittest.mock import Mock
 
 import pytest
+import numpy as np
 
 from efield_control.domain import Measurement, Waveform
 from efield_control.storage import CsvRunStore, MeasurementLocation
-from examples.plot_circular import COLUMNS, load_points, main
+from processing.plot_circular import COLUMNS, SENSOR_LENGTH_M, load_points, main
 
 
 def test_plot_reads_current_store_and_creates_png(tmp_path, monkeypatch):
@@ -21,6 +22,16 @@ def test_plot_reads_current_store_and_creates_png(tmp_path, monkeypatch):
     assert [point[:2] for point in points] == [(-10, -5), (10, -5), (10, 5)]
     assert points[0][2:] == (2, 4, measurement.magnitude_v)
     original_csv = store.summary_file.read_bytes()
+    import matplotlib.pyplot as plt
+    savefig = plt.Figure.savefig
+
+    def inspect_plot(fig, *args, **kwargs):
+        for axis, expected in zip(fig.axes[:3], (2, 4, measurement.magnitude_v)):
+            np.testing.assert_allclose(axis.collections[0].get_array(), [expected / SENSOR_LENGTH_M] * 3)
+        assert "p-p index" in fig.axes[2].get_title()
+        return savefig(fig, *args, **kwargs)
+
+    monkeypatch.setattr(plt.Figure, "savefig", inspect_plot)
     for source in (store.run_directory, store.summary_file):
         assert main([str(source)]) == 0
         assert (store.run_directory / "circular_map.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")

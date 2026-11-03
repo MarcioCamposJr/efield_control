@@ -184,3 +184,17 @@ output_directory = "data"
 # Save complete CH1/CH2 sample arrays in addition to summary measurements.
 # Disable this to reduce disk use during large maps.
 save_waveforms = true
+
+[field_processing]
+# Physical radius of the probe-tip trajectory, not the coil housing radius.
+radius_mm = 75.0
+# Effective length in metres and analog gain, one value for each Red Pitaya channel.
+effective_lengths_m = [0.00574, 0.00574]
+gains = [1.0, 1.0]
+# Wiring signs; each must be +1 or -1. Confirm on the physical sensor.
+polarities = [1, 1]
+# CH1 tangent axis: "inclination" or "azimuth"; CH2 is the other tangent axis.
+ch1_axis = "inclination"
+# Fraction at the beginning of the buffer used for the median baseline.
+# This entire region must precede the pulse.
+baseline_fraction = 0.1
