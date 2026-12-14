@@ -155,6 +155,26 @@ The real API check runs on the ROS Linux host's main Python thread; see the
 These checks do not prove acquisition quality
 or movement accuracy and send no motion, servo, acquisition-arm, or pulse commands.
 
+**Guided angular stage check**
+
+Disable stimulation and check clearance from the current position to the
+calibrated center and through ±15° on both axes. Mark the physical pole and
+a point on the moving support. Keep the same viewing direction from above.
+
+```powershell
+python -m efield_control.cli check-stage --confirm-hardware MOVE_ONLY
+```
+
+Type `YES` when prompted before opening the Arduino serial port and before
+each move, including returns to zero. Enter the number that matches what you
+observe. The check compares the two axes at the pole, tests the opposite
+radial displacement and checks for an arc away from the pole. Only the Arduino
+is used. No pulse commands are sent. The final assessment leaves the calibration
+unchanged. Visual inspection cannot establish electrical polarity or exact roll.
+
+Use `Q` at a prompt or Ctrl+C to cancel. Cancellation prevents further commands
+and leaves the stage without an automatic return. It cannot stop a move already sent.
+
 To align a coil mounted in line with the robot tool, edit the absolute TCP
 angles in `config/default.toml`. Each omitted angle defaults to zero degrees.
 
