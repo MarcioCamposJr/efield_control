@@ -41,6 +41,7 @@ from .drivers.stimulators.mtms import (
 from .mapping import CircularMapping, PlanarMapping, circular_serpentine, planar_serpentine
 from .keyboard_control import KeyboardControl
 from .ports import CartesianRobot
+from .stage_check import check_stage
 from .storage import CsvRunStore, MeasurementLocation
 from .workflows import CenterSensorWorkflow
 
@@ -71,7 +72,7 @@ def _require_confirmation(
     """Block hardware access until the operator explicitly authorizes this operation."""
     if args.confirm_hardware != expected:
         action = (
-            "real robot motion" if expected == MOTION_CONFIRMATION
+            "real motion" if expected == MOTION_CONFIRMATION
             else "real motion and pulse generation"
         )
         raise SystemExit(
@@ -259,6 +260,12 @@ def run_align_coil(args: argparse.Namespace) -> int:
         return 0
     finally:
         robot.disconnect()
+
+
+def run_stage_check(args: argparse.Namespace) -> int:
+    """Run the interactive check using only the calibrated Arduino stage."""
+    _require_confirmation(args, MOTION_CONFIRMATION)
+    return check_stage(args.project_config)
 
 
 def run_center(args: argparse.Namespace) -> int:
@@ -601,6 +608,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--confirm-hardware", metavar=MOTION_CONFIRMATION, help="Authorize robot motion only"
     )
     alignment.set_defaults(handler=run_align_coil)
+    stage = commands.add_parser("check-stage", help="Check the Arduino stage axes without firing")
+    stage.add_argument("--confirm-hardware", metavar=MOTION_CONFIRMATION,
+                       help="Authorize stage motion only")
+    stage.set_defaults(handler=run_stage_check)
     for name, description, handler in (
         ("center", "Center the sensor with the configured robot", run_center),
         ("planar", "Run the configured planar map", run_planar),
