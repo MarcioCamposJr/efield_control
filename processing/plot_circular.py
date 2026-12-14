@@ -24,7 +24,7 @@ if not __package__:
 
 from efield_control.field_processing import (
     COLUMNS, SENSOR_LENGTH_M, SHELL_RADIUS_MM, field_in_fixed_frame,
-    load_calibration, load_points, project_hemisphere,
+    is_projected_disk, load_calibration, load_points, project_hemisphere,
 )
 
 
@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         points = load_points(summary)
         calibration = load_calibration(summary, args.config)
+        disk = is_projected_disk(summary)
     except (OSError, ValueError, csv.Error) as error:
         parser.error(str(error))
     try:
@@ -47,6 +48,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('Plotting requires matplotlib: python -m pip install -e ".[analysis]"')
 
     base, inclination, ch1, ch2, magnitude = zip(*points)
+    if disk:
+        x, y = np.asarray(project_hemisphere(base, inclination)) * calibration.radius_mm
+    else:
+        x, y = base, inclination
     factors = 1 / (np.asarray(calibration.effective_lengths_m) * calibration.gains)
     ch1, ch2 = np.asarray(ch1) * factors[0], np.asarray(ch2) * factors[1]
     magnitude = np.hypot(ch1, ch2)
@@ -55,11 +60,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for axis, values, title in zip(axes, (ch1, ch2, magnitude),
                                        ("CH1 local peak-to-peak", "CH2 local peak-to-peak", "Combined p-p index")):
-            plot = axis.scatter(base, inclination, c=np.asarray(values), marker="s", s=70,
+            plot = axis.scatter(x, y, c=np.asarray(values), marker="o" if disk else "s", s=18 if disk else 70,
                                 cmap="viridis", vmin=0)
-            axis.set(title=title, xlabel="Base azimuth (deg)")
+            axis.set(title=title, xlabel="x (mm)" if disk else "Base azimuth (deg)")
+            if disk:
+                axis.set_aspect("equal", adjustable="box")
             fig.colorbar(plot, ax=axis, label="V/m")
-        axes[0].set_ylabel("Inclination from axis (deg)")
+        axes[0].set_ylabel("y (mm)" if disk else "Inclination from axis (deg)")
         fig.suptitle(f"{summary.parent.name} | {len(points)} measured points\n"
                      f"Local p-p diagnostics only; combined index is not instantaneous |E|\n"
                      f"Lengths (m): {calibration.effective_lengths_m} | gains: {calibration.gains}")

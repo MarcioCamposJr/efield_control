@@ -59,6 +59,11 @@ def run_metadata(summary: Path) -> dict:
     return result
 
 
+def is_projected_disk(summary: Path) -> bool:
+    grid = run_metadata(summary).get("loaded_config", {}).get("circular_mapping", {})
+    return grid.get("projected_radius_mm") is not None
+
+
 def load_calibration(summary: Path, config: Path | None = None) -> FieldCalibration:
     if config is not None:
         with config.open("rb") as stream:

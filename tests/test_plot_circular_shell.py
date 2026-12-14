@@ -65,6 +65,38 @@ def test_interpolation_masks_physical_hull_and_computes_norm_after_tangent_proje
     assert x[0, 0] == y[0, 0] == 0
 
 
+@pytest.mark.parametrize("bases", [(-35, 0, 35), (0, 20, 35)])
+def test_partial_scan_does_not_interpolate_unmeasured_angular_sectors(bases):
+    pytest.importorskip("matplotlib")
+    points = [(base, tilt, 1, 2, 3) for base in bases for tilt in (-35, 0, 35)]
+    x, y, signals = interpolate_shell(points)
+    center_column = np.argmin(np.abs(x[0]))
+    center_row = np.argmin(np.abs(y[:, 0]))
+    upper_row = np.argmin(np.abs(y[:, 0] - 0.2))
+    right_column = np.argmin(np.abs(x[0] - 0.3))
+    left_column = np.argmin(np.abs(x[0] + 0.3))
+    for signal in signals:
+        assert signal.mask[upper_row, center_column]
+        assert not signal.mask[center_row, center_column]
+        assert not signal.mask[center_row, right_column]
+        assert not signal.mask[center_row, left_column]
+
+
+@pytest.mark.parametrize("tilts", [(30, 60), (-60, -30)])
+def test_scan_without_zero_inclination_does_not_fill_the_unmeasured_center(tilts):
+    pytest.importorskip("matplotlib")
+    points = [(base, tilt, 1, 2, 3) for base in (-90, 0, 90) for tilt in tilts]
+    x, y, signals = interpolate_shell(points)
+    center_row = np.argmin(np.abs(y[:, 0]))
+    center_column = np.argmin(np.abs(x[0]))
+    outer_column = np.argmax(np.abs(x[0]))
+    for signal in signals:
+        assert signal.mask[center_row, center_column]
+        assert not signal.mask[center_row, outer_column]
+        assert not signal.mask[0, center_column]
+        assert not signal.mask[-1, center_column]
+
+
 @pytest.mark.parametrize("coordinates", [[(0, 0)], [(0, 0), (0, 10)],
                                          [(-90, 0), (0, 0), (90, 0)],
                                          [(-45, 30), (0, 30), (45, 30)]])
@@ -81,6 +113,19 @@ def test_dense_scan_arrows_remain_spaced_on_screen():
     np.fill_diagonal(distances, np.inf)
     assert distances.min() >= 0.2
     assert 10 < len(indices) < 150
+
+
+def test_projected_disk_interpolation_has_no_gap_at_azimuth_seam():
+    pytest.importorskip("matplotlib")
+    from efield_control.configuration import CircularMappingConfig
+    from efield_control.mapping import projected_disk
+
+    grid = CircularMappingConfig(projected_radius_mm=10, spacing_mm=10)
+    points = [(p.base_deg, p.inclination_deg, 1, 2, 3) for p in projected_disk(grid, 75)]
+    x, y, signals = interpolate_shell(points, projected_disk=True)
+    for signal in signals:
+        assert not signal.mask[np.hypot(x, y) < 0.1].any()
+        assert signal.mask[0, 0]
 
 
 def test_shell_uses_signed_common_phase_rotates_arrows_and_preserves_files(tmp_path, monkeypatch):

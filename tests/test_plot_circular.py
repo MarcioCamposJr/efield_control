@@ -9,10 +9,14 @@ from efield_control.storage import CsvRunStore, MeasurementLocation
 from processing.plot_circular import COLUMNS, SENSOR_LENGTH_M, load_points, main
 
 
-def test_plot_reads_current_store_and_creates_png(tmp_path, monkeypatch):
+@pytest.mark.parametrize("disk", [False, True])
+def test_plot_reads_current_store_and_creates_png(tmp_path, monkeypatch, disk):
     pytest.importorskip("matplotlib")
     monkeypatch.setattr("socket.socket", Mock(side_effect=AssertionError("Hardware connection")))
     store = CsvRunStore(tmp_path, "circular", save_waveforms=False)
+    if disk:
+        store.write_json("resolved_config.json", {"loaded_config": {
+            "circular_mapping": {"projected_radius_mm": 10, "spacing_mm": 2}}})
     measurement = Measurement.aggregate([Waveform((-1, 1), (-2, 2), 1000)])
     # Include a serpentine row and a missing grid point from an interrupted run.
     for base, inclination in ((-10, -5), (10, -5), (10, 5)):
@@ -28,6 +32,10 @@ def test_plot_reads_current_store_and_creates_png(tmp_path, monkeypatch):
     def inspect_plot(fig, *args, **kwargs):
         for axis, expected in zip(fig.axes[:3], (2, 4, measurement.magnitude_v)):
             np.testing.assert_allclose(axis.collections[0].get_array(), [expected / SENSOR_LENGTH_M] * 3)
+            assert axis.get_xlabel() == ("x (mm)" if disk else "Base azimuth (deg)")
+            if disk:
+                np.testing.assert_allclose(np.linalg.norm(axis.collections[0].get_offsets(), axis=1),
+                                           75 * np.sin(np.deg2rad(5)))
         assert "p-p index" in fig.axes[2].get_title()
         return savefig(fig, *args, **kwargs)
 

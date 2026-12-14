@@ -20,12 +20,12 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from efield_control.field_processing import (
-    load_calibration, load_field_samples, merge_positions, project_hemisphere,
+    is_projected_disk, load_calibration, load_field_samples, merge_positions, project_hemisphere,
 )
 
 
-def interpolate_shell(points):
-    """Interpolate fixed XYZ inside the measured physical hull, then enforce tangency."""
+def interpolate_shell(points, *, projected_disk=False):
+    """Interpolate XYZ within the physical hull and angular limits, then enforce tangency."""
     import matplotlib.tri as tri
 
     data = np.asarray(points, dtype=float)
@@ -39,10 +39,21 @@ def interpolate_shell(points):
         np.linspace(positions[:, 0].min(), positions[:, 0].max(), 241),
         np.linspace(positions[:, 1].min(), positions[:, 1].max(), 241),
     )
+    azimuth = np.rad2deg(np.arctan2(y, x))
+    inclination = np.rad2deg(np.arcsin(np.minimum(np.hypot(x, y), 1)))
+    # shortcut: angular bounds describe rectangular scans; use mesh connectivity for irregular acquisition paths.
+    lower, upper = coordinates.min(axis=0) - 1e-9, coordinates.max(axis=0) + 1e-9
+    covered = (np.hypot(x, y) < 1e-12) & (lower[1] <= 0 <= upper[1])
+    # Negative inclination has the same XY position as positive inclination with base shifted by 180 degrees.
+    for shift, sign in ((0, 1), (-180, -1), (180, -1)):
+        covered |= ((lower[0] <= azimuth + shift) & (azimuth + shift <= upper[0])
+                    & (lower[1] <= sign * inclination) & (sign * inclination <= upper[1]))
     field = np.ma.stack([
         tri.LinearTriInterpolator(triangulation, values)(x, y)
         for values in fields.T
     ], axis=-1)
+    if not projected_disk:
+        field.mask = np.ma.getmaskarray(field) | ~covered[..., None]
     normal = np.stack((x, y, np.sqrt(np.maximum(0, 1 - x*x - y*y))), axis=-1)
     field -= np.ma.sum(field * normal, axis=-1)[..., None] * normal
     magnitude = np.ma.sqrt(np.ma.sum(field * field, axis=-1))
@@ -68,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     summary = args.run / "summary.csv" if args.run.is_dir() else args.run
     try:
         calibration = load_calibration(summary, args.config)
+        disk = is_projected_disk(summary)
         points, time_us = load_field_samples(summary, args.time_us, calibration)
         positions, fields, _ = merge_positions(points)
     except (OSError, ValueError, csv.Error) as error:
@@ -80,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('Plotting requires matplotlib: python -m pip install -e ".[analysis]"')
 
     try:
-        interpolated = interpolate_shell(points)
+        interpolated = interpolate_shell(points, projected_disk=disk)
     except (ValueError, RuntimeError) as error:
         parser.error(f"Cannot interpolate the measured angles: {error}")
     if interpolated is None:
