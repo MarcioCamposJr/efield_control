@@ -43,6 +43,8 @@ class Dobot:
             self.connection.connect()
             self._thread = Thread(target=self._read_feedback, name="dobot-feedback", daemon=True)
             self._thread.start()
+            # Match the feedback warm-up used by tms-robot-control.
+            time.sleep(2.0)
             self.feedback(timeout_s=self.feedback_max_age_s)
         except BaseException:
             self.disconnect()

@@ -125,7 +125,8 @@ class DobotRobotAdapter:
 
         deadline = time.monotonic() + self.movement_timeout_s
         self._robot.connection.enable_robot()
-        after = time.monotonic()
+        # Require a fresh frame after the reference driver's one-second enable delay.
+        after = time.monotonic() + 1.0
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:

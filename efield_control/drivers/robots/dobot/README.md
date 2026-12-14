@@ -20,7 +20,9 @@ including its 1440-byte feedback layout. The reference repository is not importe
 
 Clear the workspace and confirm that mode 3 means power off on your firmware
 before connecting. The controller must be on and in TCP/IP mode. Constructing
-the adapter opens no sockets. `connect()` calls `ensure_ready()` automatically.
+the adapter opens no sockets. After starting the feedback reader, the client
+waits two seconds and requires recent feedback. The adapter then calls
+`ensure_ready()` automatically.
 
 | Feedback | Action |
 | --- | --- |
@@ -30,7 +32,9 @@ the adapter opens no sockets. `connect()` calls `ensure_ready()` automatically.
 | Other initial states | Abort startup and close the connection. |
 
 Each command requires a successful reply and fresh feedback within
-`movement_timeout_s`. Startup sends no movement, alarm reset or control-mode
+`movement_timeout_s`. After `EnableRobot()`, the confirming frame must arrive
+at least one second after the reply, matching the delay in `tms-robot-control`.
+Startup sends no movement, alarm reset or control-mode
 commands. The arm stays enabled after disconnect. Pose reads and movements
 check controller state without attempting to restore power or enable the arm.
 

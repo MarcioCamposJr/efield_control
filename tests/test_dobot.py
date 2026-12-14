@@ -348,12 +348,13 @@ class DobotAdapterTests(unittest.TestCase):
     def test_enable_waits_for_new_enabled_idle_feedback_without_moving(self):
         disabled = state(mode=4, enabled=False)
         adapter, client = self.adapter([disabled, disabled, state()])
+        started = time.monotonic()
         with patch.object(client, "feedback", wraps=client.feedback) as feedback:
             self.assertTrue(adapter.enable())
         self.assertEqual(client.enable_requests, 1)
         self.assertEqual(client.moves, [])
         self.assertEqual(client.stops, 0)
-        self.assertGreater(feedback.call_args_list[1].kwargs["after"], 0)
+        self.assertGreaterEqual(feedback.call_args_list[1].kwargs["after"], started + 1.0)
 
     def test_enable_is_noop_when_already_ready(self):
         adapter, client = self.adapter([state()])
@@ -475,7 +476,9 @@ class DobotClientTests(unittest.TestCase):
         connection.frames.put(state())
         client = Dobot("unused", connection=connection, feedback_max_age_s=max_age)
         self.addCleanup(client.disconnect)
-        client.connect()
+        with patch("efield_control.drivers.robots.dobot.client.time.sleep") as warmup:
+            client.connect()
+            warmup.assert_called_once_with(2.0)
         return client, connection
 
     def test_new_feedback_and_clean_disconnect(self):
@@ -505,7 +508,7 @@ class DobotClientTests(unittest.TestCase):
     def test_connect_without_feedback_times_out_and_closes_reader(self):
         connection = QueueConnection()
         client = Dobot("unused", connection=connection, feedback_max_age_s=0.01)
-        with self.assertRaises(TimeoutError):
+        with patch("efield_control.drivers.robots.dobot.client.time.sleep"), self.assertRaises(TimeoutError):
             client.connect()
         self.assertTrue(connection.closed)
         self.assertIsNone(client._thread)
