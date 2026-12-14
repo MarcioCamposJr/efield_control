@@ -171,6 +171,14 @@ y_stop_mm = 55.0
 y_step_mm = 11.0
 
 [circular_mapping]
+# Uncomment BOTH values for a disk with evenly spaced neighbors in the XY view.
+# This example gives 1,003 points. It replaces the angular ranges below.
+# projected_radius_mm = 41.1
+# spacing_mm = 2.48
+# For the disk only, select the motor that moves the tip away from the pole.
+# Use "base" only if confirmed by check-stage. The default is "inclination".
+# radial_axis = "inclination"
+
 # Logical angular limits relative to the calibrated zero of each axis. These
 # are converted to physical servo commands using angular_stage.toml. Stop
 # values are included when they fall on the step, and traversal is serpentine.

@@ -58,7 +58,8 @@ def test_export_five_coils_keeps_signed_phase_normalizes_voltage_and_polarity(tm
     assert output.read_bytes() == original
 
 
-@pytest.mark.parametrize("problem", ["duplicate", "positions", "timing", "voltage", "source", "geometry", "missing_calibration"])
+@pytest.mark.parametrize("problem", ["duplicate", "positions", "timing", "voltage", "source", "geometry",
+                                     "radial_axis", "missing_calibration"])
 def test_export_rejects_incompatible_maps_without_creating_output(tmp_path, problem):
     first = make_run(tmp_path, 0)
     second = make_run(tmp_path, 1, coordinates=((0, 0),) if problem == "positions" else ((0, 0), (0, 30), (90, 30)))
@@ -70,6 +71,7 @@ def test_export_rejects_incompatible_maps_without_creating_output(tmp_path, prob
     if problem == "voltage": config["mtms"]["target_voltage_v"] = float("nan")
     if problem == "source": config["pulse"]["source"] = "serial"
     if problem == "geometry": config["sensor_calibration"]["calibration_id"] = "moved"
+    if problem == "radial_axis": config["circular_mapping"] = {"radial_axis": "base"}
     if problem == "missing_calibration": del config["field_processing"]
     path.write_text(json.dumps(meta))
     output = tmp_path / "invalid.mat"

@@ -45,7 +45,8 @@ def export_calibration(runs, output: Path, time_us: float, config: Path | None =
         if any(v is None for v in timing):
             raise ValueError("Each run must record decimation, trigger_delay and trigger_source.")
         calibration = load_calibration(summary, config)
-        geometry = (metadata.get("angular_calibration"), metadata.get("sensor_calibration"))
+        geometry = (metadata.get("angular_calibration"), metadata.get("sensor_calibration"),
+                    metadata.get("circular_mapping", {}).get("radial_axis", "inclination"))
         if any(v is None for v in geometry):
             raise ValueError("Each run must record angular and sensor pose calibration.")
         if entries and (timing != entries[0]["timing"] or calibration != entries[0]["calibration"]

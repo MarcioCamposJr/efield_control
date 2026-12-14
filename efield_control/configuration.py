@@ -178,8 +178,22 @@ class CircularMappingConfig:
     inclination_stop_deg: float = 90.0
     inclination_step_deg: float = 5.0
     center_before_mapping: bool = True
+    projected_radius_mm: float | None = None
+    spacing_mm: float | None = None
+    radial_axis: str = "inclination"
 
     def __post_init__(self) -> None:
+        if self.radial_axis not in ("base", "inclination"):
+            raise ValueError("radial_axis must be base or inclination.")
+        if self.projected_radius_mm is not None or self.spacing_mm is not None:
+            if not all(type(v) in (int, float) and math.isfinite(v) and v > 0
+                       for v in (self.projected_radius_mm, self.spacing_mm)):
+                raise ValueError("Set both projected_radius_mm and spacing_mm to finite positive numbers.")
+            if self.spacing_mm > self.projected_radius_mm:
+                raise ValueError("spacing_mm must not exceed projected_radius_mm.")
+            return
+        if self.radial_axis != "inclination":
+            raise ValueError("Changing radial_axis requires projected_radius_mm and spacing_mm.")
         _validate_sweep(
             self.base_start_deg, self.base_stop_deg, self.base_step_deg, "base angle"
         )

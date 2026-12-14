@@ -2,8 +2,8 @@
 
 Run: python examples/acquire_circular.py --confirm-hardware MOVE_AND_FIRE
 
-Position the sensor before starting. [circular_mapping] defines the logical
-base/inclination grid; angular_stage.toml converts it to servo commands.
+Position the sensor before starting. [circular_mapping] defines an angular
+grid or a projected XY disk. angular_stage.toml calibrates the servo commands.
 center_before_mapping optionally moves the stage to calibrated angular zero;
 it does not search for the sensor's signal maximum. This example uses the
 checkout's configuration files and the shared circular acquisition command.

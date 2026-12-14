@@ -1,15 +1,18 @@
 """Run acquisition examples through real workflows with equipment replaced in tests."""
 
 import csv
+import json
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from efield_control import cli
 from efield_control.configuration import PoseOffset, load_project_config
 from efield_control.domain import Pose, Waveform
+from efield_control.field_processing import project_hemisphere
 from efield_control.drivers.simulated import SimulatedRobot
 from examples.acquire_planar import main as acquire_planar
 from examples.acquire_circular import main as acquire_circular
@@ -164,3 +167,40 @@ def test_circular_rejects_out_of_range_angles_before_connecting(mapping_config, 
         acquire_circular(["--confirm-hardware", "MOVE_AND_FIRE"])
     acquisition_factory.assert_not_called()
     controller_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("radial", ["base", "inclination"])
+def test_projected_acquisition_keeps_logical_angles_and_metadata(mapping_config, monkeypatch, radial):
+    grid = replace(mapping_config.circular_mapping, projected_radius_mm=5, spacing_mm=5,
+                   radial_axis=radial, center_before_mapping=False)
+    config = replace(mapping_config, circular_mapping=grid)
+    monkeypatch.setattr(cli, "load_project_config", Mock(return_value=config))
+    device, controller = Mock(), Mock()
+    device.read_waveform.return_value = Waveform((-1, 1), (-2, 2), 1000)
+    monkeypatch.setattr(cli, "RedPitayaAcquisition", Mock(return_value=device))
+    monkeypatch.setattr(cli, "SerialMotorController", Mock(return_value=controller))
+    assert acquire_circular(["--confirm-hardware", "MOVE_AND_FIRE"]) == 0
+    rows = read_summary(config)
+    assert len(rows) == controller.fire.call_count == controller.move_to.call_count == 7
+    for row, move in zip(rows, controller.move_to.call_args_list):
+        angles = float(row["base_deg"]), float(row["inclination_deg"])
+        motors = angles[::-1] if radial == "base" else angles
+        assert move.args == config.angular_calibration.commands_for(*motors)
+        xyz = [float(row[k]) for k in ("x_mm", "y_mm", "z_mm")]
+        np.testing.assert_allclose(xyz[:2], np.array(project_hemisphere(*angles))*75, atol=1e-12)
+        assert np.linalg.norm(xyz) == pytest.approx(75)
+    metadata, = Path(config.storage.output_directory).glob("*/resolved_config.json")
+    saved = json.loads(metadata.read_text())["loaded_config"]["circular_mapping"]
+    assert saved["radial_axis"] == radial
+    assert saved["projected_radius_mm"] == saved["spacing_mm"] == 5
+
+
+def test_projected_acquisition_checks_swapped_motor_limits_before_connecting(mapping_config, monkeypatch):
+    grid = replace(mapping_config.circular_mapping, projected_radius_mm=5, spacing_mm=5, radial_axis="base")
+    stage = mapping_config.angular_calibration
+    stage = replace(stage, inclination=replace(stage.inclination, minimum_command_deg=10))
+    config = replace(mapping_config, circular_mapping=grid, angular_calibration=stage)
+    monkeypatch.setattr(cli, "load_project_config", Mock(return_value=config))
+    monkeypatch.setattr(cli, "_acquisition", Mock(side_effect=AssertionError("Unexpected connection")))
+    with pytest.raises(ValueError, match="outside the calibrated range"):
+        acquire_circular(["--confirm-hardware", "MOVE_AND_FIRE"])

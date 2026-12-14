@@ -38,7 +38,7 @@ from .drivers.stimulators.mtms import (
     MtmsSingleChannelClient,
     MtmsSingleChannelSettings,
 )
-from .mapping import CircularMapping, PlanarMapping, circular_serpentine, planar_serpentine
+from .mapping import CircularMapping, PlanarMapping, circular_serpentine, planar_serpentine, projected_disk
 from .keyboard_control import KeyboardControl
 from .ports import CartesianRobot
 from .stage_check import check_stage
@@ -474,21 +474,19 @@ def run_circular(args: argparse.Namespace) -> int:
     _require_confirmation(args)
     _validate_runtime_settings(args)
     config: ProjectConfig = args.project_config
-    points = tuple(
-        circular_serpentine(
+    grid = config.circular_mapping
+    if grid.projected_radius_mm is not None:
+        points = tuple(projected_disk(grid, config.field_processing.radius_mm))
+        print(f"Projected disk: {len(points)} points, radius {grid.projected_radius_mm:g} mm, "
+              f"spacing {grid.spacing_mm:g} mm, radial motor {grid.radial_axis}.")
+    else:
+        points = tuple(circular_serpentine(
             inclusive_range(args.base_start, args.base_stop, args.base_step),
-            inclusive_range(
-                args.inclination_start,
-                args.inclination_stop,
-                args.inclination_step,
-            ),
-        )
-    )
+            inclusive_range(args.inclination_start, args.inclination_stop, args.inclination_step),
+        ))
     for point in points:
         # Validate the full calibrated path before opening connections or moving servos.
-        config.angular_calibration.commands_for(
-            point.base_deg, point.inclination_deg
-        )
+        config.angular_calibration.commands_for(*point.motor_angles)
 
     acquisition = _acquisition(args)
     controller = None
@@ -519,6 +517,9 @@ def run_circular(args: argparse.Namespace) -> int:
                 MeasurementLocation(
                     mode="circular",
                     label=f"{point.row},{point.column}",
+                    x_mm=point.x_mm,
+                    y_mm=point.y_mm,
+                    z_mm=point.z_mm,
                     base_deg=point.base_deg,
                     inclination_deg=point.inclination_deg,
                 ),
