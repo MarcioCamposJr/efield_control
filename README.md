@@ -306,14 +306,45 @@ Acquire a circular map without running sensor centering:
 python examples/acquire_circular.py --confirm-hardware MOVE_AND_FIRE
 ```
 
-Position the sensor before starting. `[circular_mapping]` defines the logical
-base and inclination angles and steps. The serial angular stage traverses the
-grid in a serpentine path, using `angular_stage.toml` to convert angles to
+Position the sensor before starting. By default, `[circular_mapping]` defines
+the logical base and inclination angles and steps. The serial angular stage
+traverses the grid in a serpentine path, using `angular_stage.toml` to convert angles to
 physical servo commands and validate the entire path before connecting.
 `center_before_mapping` optionally positions the stage at calibrated angular
 zero before the grid; this is a fixed positioning move without signal-based
 sensor centering. The robot is not connected. Acquisition uses Red Pitaya and
 the configured pulse source, saving the summary, waveforms, and resolved settings.
+
+**Circular acquisition with spacing in the XY projection**
+
+To sample a disk on the hemisphere, uncomment these lines in the existing
+`[circular_mapping]` section of `config/default.toml`. Use the same circular
+acquisition command. Comment them out again to restore the angular sweep.
+
+```toml
+projected_radius_mm = 41.1
+spacing_mm = 2.48
+radial_axis = "inclination"
+```
+
+The example selects 1,003 points on a triangular grid, including the center
+once. The radius is a cutoff in the top view. The outermost point can fall
+slightly inside that cutoff. Spacing is the distance between nearest neighbors
+in XY. Travel between columns and distances along the curved surface can be
+larger. The physical radius in `[field_processing].radius_mm` determines the
+height and tilt of each point. Keep it set to the measured probe trajectory.
+
+The disk replaces the angular start, stop and step settings. Check the full
+range of motion, including −90° azimuth along the Y axis. The calibrated motor
+limits still apply. Use `check-stage` to identify which motor moves the tip away
+from the pole. Set `radial_axis = "base"` only if that test confirms it.
+This setting assigns the motors independently of the sensor's `ch1_axis`.
+
+The summary records planned XYZ in millimeters relative to the sphere center.
+The logical columns `base_deg` and `inclination_deg` always mean azimuth and
+signed tilt. When the radial motor is `base`, the stage receives those angles
+in reverse order before servo calibration. The run saves that choice in
+`resolved_config.json`. These coordinates are commanded targets without encoder feedback.
 
 Plot a completed or interrupted circular run using its results directory:
 
@@ -323,7 +354,8 @@ python processing/plot_circular.py data/circular_YYYYMMDD_HHMMSS
 
 This writes `circular_map.png` beside `summary.csv`, with three panels showing
 local CH1 peak-to-peak, local CH2 peak-to-peak, and the combined p-p index at each
-measured logical base/inclination angle. Each channel uses its recorded effective
+measured position. Projected disks use XY axes in millimeters. Angular sweeps
+use base and inclination in degrees. Each channel uses its recorded effective
 length and analog gain to display V/m. The combined index is the hypotenuse of
 these two calibrated p-p amplitudes; it combines channel extrema and is not an
 instantaneous vector magnitude. Channels are in the moving
@@ -331,7 +363,7 @@ sensor frame. Each panel has its own color scale; missing points are not
 interpolated. The script also accepts the `summary.csv` path directly.
 It opens no hardware and requires Matplotlib from the optional analysis group
 (`python -m pip install -e ".[analysis]"`, or `uv sync --extra analysis`).
-This is an angular amplitude diagnostic; it does not reconstruct field directions.
+This amplitude diagnostic does not reconstruct field directions.
 
 View the spherical shell as a circular disk with orthographic projection:
 
@@ -369,10 +401,11 @@ python processing/plot_circular_shell.py data/circular_YYYYMMDD_HHMMSS --time-us
 ```
 
 The time is in microseconds from the buffer start, not from the trigger.
-Coincident physical positions are averaged in the fixed frame. Fixed XYZ
-components are interpolated linearly only inside the measured physical XY convex
-hull, projected back onto the spherical tangent plane, and then used to compute
-`|E|`. Missing regions outside that hull stay empty. If angular or physical
+Coincident physical positions are averaged in the fixed frame. Linear interpolation
+of XYZ components stays inside the measured XY convex hull. Angular sweeps also
+respect the acquired base and inclination limits. The plot projects interpolated
+vectors back onto the spherical tangent plane before computing `|E|`.
+Missing regions outside that hull stay empty. If angular or physical
 coverage does not span an area, only measured positions are plotted. Arrow
 origins stay at least `0.2 R` (15 mm) apart on screen. The script accepts
 `summary.csv` directly and uses the same optional Matplotlib dependency,
