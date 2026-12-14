@@ -131,6 +131,28 @@ class DobotConnection:
             raise DobotCommandError(f"Dobot rejected {command}: {reply}")
         return match.group(2)
 
+    def get_robot_mode(self) -> int:
+        """Probe the dashboard, replacing a dropped session once for this read only."""
+        dashboard = self._socket("dashboard")
+        try:
+            payload = self._command("dashboard", "RobotMode()")
+        except ConnectionError as first:
+            dashboard.close()
+            try:
+                self._sockets["dashboard"] = self._socket_factory(
+                    (self.host, self.DASHBOARD_PORT), timeout=self.timeout_s
+                )
+                payload = self._command("dashboard", "RobotMode()")
+            except OSError as second:
+                raise ConnectionError(
+                    f"Dobot dashboard (29999) failed on both sessions. "
+                    f"Initial: {first} Reconnect: {second}"
+                ) from second
+        match = re.fullmatch(r"\{\s*(\d+)\s*\}", payload)
+        if match is None:
+            raise DobotCommandError(f"Invalid Dobot RobotMode() payload: {payload}")
+        return int(match.group(1))
+
     def get_error_id(self) -> str:
         """Read controller/joint alarm IDs without clearing or resetting them."""
         return self._command("dashboard", "GetErrorID()")

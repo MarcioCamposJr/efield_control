@@ -196,6 +196,38 @@ class DobotProtocolTests(unittest.TestCase):
             with self.assertRaises((ConnectionError, TimeoutError)):
                 connection.stop_robot()
 
+    def test_mode_probe_replaces_only_a_closed_dashboard_and_preserves_stop_channel(self):
+        connection, sockets = self.connection()
+        replacement = FakeSocket([b"0,{5},RobotMode();", b"0,{},ResetRobot();"])
+        with patch.object(connection, "_socket_factory", return_value=replacement) as reopen:
+            self.assertEqual(connection.get_robot_mode(), 5)
+        reopen.assert_called_once_with(("unused", 29999), timeout=connection.timeout_s)
+        connection.stop_robot()
+        self.assertTrue(sockets[0].closed)
+        self.assertEqual(sockets[0].sent, [b"RobotMode()"])
+        self.assertEqual(replacement.sent, [b"RobotMode()", b"ResetRobot()"])
+        self.assertEqual(sockets[1].sent, [])
+        self.assertFalse(sockets[2].closed)
+
+    def test_mode_probe_stops_after_two_closed_sessions(self):
+        connection, sockets = self.connection()
+        replacement = FakeSocket()
+        with patch.object(connection, "_socket_factory", return_value=replacement) as reopen:
+            with self.assertRaisesRegex(ConnectionError, "29999.*both sessions"):
+                connection.get_robot_mode()
+        reopen.assert_called_once()
+        self.assertEqual(sockets[0].sent, [b"RobotMode()"])
+        self.assertEqual(replacement.sent, [b"RobotMode()"])
+        self.assertEqual(sockets[1].sent, [])
+
+    def test_mode_probe_does_not_retry_rejected_or_invalid_replies(self):
+        for reply in (b"-1,{},RobotMode();", b"0,{4,5},RobotMode();"):
+            connection, _ = self.connection(dashboard=[reply])
+            with patch.object(connection, "_socket_factory") as reopen:
+                with self.assertRaises(DobotCommandError):
+                    connection.get_robot_mode()
+            reopen.assert_not_called()
+
     def test_alarm_query_distinguishes_empty_and_unterminated_replies(self):
         for chunks, detail in (([], "No reply received"),
                                ([b"Control Mode ", b"Is Not Tcp"], "Control Mode Is Not Tcp")):
