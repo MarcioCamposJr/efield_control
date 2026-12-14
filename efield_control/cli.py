@@ -14,7 +14,7 @@ import sys
 import time
 from collections.abc import Iterable
 from contextlib import ExitStack
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any
 
 from .acquisition import AcquisitionService, AcquisitionSettings
@@ -44,6 +44,7 @@ from .workflows import CenterSensorWorkflow
 
 
 HARDWARE_CONFIRMATION = "MOVE_AND_FIRE"
+MOTION_CONFIRMATION = "MOVE_ONLY"
 
 
 def inclusive_range(start: float, stop: float, step: float) -> tuple[float, ...]:
@@ -62,17 +63,18 @@ def inclusive_range(start: float, stop: float, step: float) -> tuple[float, ...]
     return tuple(values)
 
 
-def _require_confirmation(args: argparse.Namespace) -> None:
-    """Require MOVE_AND_FIRE to authorize the entire operation with real hardware.
-
-    This option does not test equipment or validate physical limits. It blocks
-    motion and firing when explicit authorization is missing.
-    """
-    if args.confirm_hardware != HARDWARE_CONFIRMATION:
+def _require_confirmation(
+    args: argparse.Namespace, expected: str = HARDWARE_CONFIRMATION
+) -> None:
+    """Block hardware access until the operator explicitly authorizes this operation."""
+    if args.confirm_hardware != expected:
+        action = (
+            "real robot motion" if expected == MOTION_CONFIRMATION
+            else "real motion and pulse generation"
+        )
         raise SystemExit(
             "Operation blocked. Review all limits and use "
-            f"--confirm-hardware {HARDWARE_CONFIRMATION} to authorize "
-            "real motion and pulse generation."
+            f"--confirm-hardware {expected} to authorize {action}."
         )
 
 
@@ -230,6 +232,23 @@ def _print_measurement(point: str, measurement: Measurement) -> None:
         f"M={measurement.magnitude_v:.6g} V | repetitions={measurement.repetitions}",
         flush=True,
     )
+
+
+def run_align_coil(args: argparse.Namespace) -> int:
+    """Set absolute TCP angles while keeping the current Cartesian position."""
+    _require_confirmation(args, MOTION_CONFIRMATION)
+    robot = _robot(args)
+    try:
+        robot.connect()
+        origin = robot.current_pose()
+        target = replace(origin, **asdict(args.project_config.coil_alignment))
+        print(f"TCP before alignment: {origin.as_list()}", flush=True)
+        print(f"TCP target: {target.as_list()}", flush=True)
+        robot.move_to(target)
+        print(f"TCP after alignment: {robot.current_pose().as_list()}")
+        return 0
+    finally:
+        robot.disconnect()
 
 
 def run_center(args: argparse.Namespace) -> int:
@@ -559,6 +578,13 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("show-config", help="Print the resolved configuration").set_defaults(
         handler=show_config
     )
+    alignment = commands.add_parser(
+        "align-coil", help="Set the coil TCP angles at the current X/Y/Z without firing"
+    )
+    alignment.add_argument(
+        "--confirm-hardware", metavar=MOTION_CONFIRMATION, help="Authorize robot motion only"
+    )
+    alignment.set_defaults(handler=run_align_coil)
     for name, description, handler in (
         ("center", "Center the sensor with the configured robot", run_center),
         ("planar", "Run the configured planar map", run_planar),

@@ -122,6 +122,18 @@ class RobotConfig(RobotMotionSettings):
 
 
 @dataclass(frozen=True, slots=True)
+class CoilAlignmentConfig:
+    rx_deg: float = 0.0
+    ry_deg: float = 0.0
+    rz_deg: float = 0.0
+
+    def __post_init__(self) -> None:
+        for angle in (self.rx_deg, self.ry_deg, self.rz_deg):
+            if type(angle) not in (int, float) or not math.isfinite(angle):
+                raise ValueError("Coil alignment angles must be finite numbers in degrees.")
+
+
+@dataclass(frozen=True, slots=True)
 class CenteringConfig:
     initial_step_mm: float = 1.0
     minimum_step_mm: float = 0.5
@@ -204,6 +216,7 @@ class ProjectConfig:
     sensor_calibration: "SensorPoseCalibration"
     pulse_test: PulseTestConfig = PulseTestConfig()
     field_processing: FieldCalibration = FieldCalibration()
+    coil_alignment: CoilAlignmentConfig = CoilAlignmentConfig()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -286,6 +299,7 @@ DEFAULTS: dict[str, Any] = {
     "pulse_test": asdict(PulseTestConfig()),
     "mtms": asdict(MtmsConfig()),
     "robot": asdict(RobotConfig()),
+    "coil_alignment": asdict(CoilAlignmentConfig()),
     "centering": asdict(CenteringConfig()),
     "planar_mapping": asdict(PlanarMappingConfig()),
     "circular_mapping": asdict(CircularMappingConfig()),
@@ -366,6 +380,7 @@ def _build_project_config(
         pulse_test=PulseTestConfig(**values["pulse_test"]),
         mtms=MtmsConfig(**values["mtms"]),
         robot=RobotConfig(**values["robot"]),
+        coil_alignment=CoilAlignmentConfig(**values["coil_alignment"]),
         centering=CenteringConfig(**values["centering"]),
         planar_mapping=PlanarMappingConfig(**values["planar_mapping"]),
         circular_mapping=CircularMappingConfig(**values["circular_mapping"]),

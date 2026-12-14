@@ -14,6 +14,8 @@ measured by a Red Pitaya.
 3. **Circular mapping**: the angular stage follows a serpentine
    base/inclination path. The current serial protocol uses the `PING`, `CENTER`,
    `MOVEABS`, and `FIRE` commands.
+4. **Coil alignment** sets the robot's absolute TCP angles at the current
+   X/Y/Z without acquiring data or generating pulses.
 
 The algorithms do not depend on a robot brand. `CartesianRobot` is the
 contract implemented by both the Elfin and Dobot drivers. Likewise,
@@ -153,8 +155,33 @@ The real API check runs on the ROS Linux host's main Python thread; see the
 These checks do not prove acquisition quality
 or movement accuracy and send no motion, servo, acquisition-arm, or pulse commands.
 
-The executable refuses any real operation without the literal confirmation
-`--confirm-hardware MOVE_AND_FIRE`. Review every parameter before using it:
+To align a coil mounted in line with the robot tool, edit the absolute TCP
+angles in `config/default.toml`. Each omitted angle defaults to zero degrees.
+
+```toml
+[coil_alignment]
+rx_deg = 0.0
+ry_deg = 0.0
+rz_deg = 0.0
+```
+
+Verify that the stationary robot reports its pose in the same tool and reference
+frames used for motion. The newer Elfin API sends `TCP_5coil` and `Base`.
+Check clearance for the entire rotation, including the coil and cables.
+The target preserves the current TCP X/Y/Z. The coil center can move if it
+is offset from the TCP.
+
+```powershell
+python -m efield_control.cli align-coil --confirm-hardware MOVE_ONLY
+```
+
+This standalone command prints the initial, target and final poses in
+`[X, Y, Z, RX, RY, RZ]` order (mm, degrees). It uses the configured Elfin or
+Dobot and the motion settings in `[robot]`. It applies no `coil_center_guess`
+offset. Centering and mapping never run alignment automatically.
+
+Commands that can generate pulses require `--confirm-hardware MOVE_AND_FIRE`.
+Review every parameter before using them.
 
 The CLI selects the operation and file paths only. Acquisition settings, pulse
 source, repetitions, robot speed, map ranges, and output settings are edited in

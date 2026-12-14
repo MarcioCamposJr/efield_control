@@ -110,7 +110,7 @@ operation_timeout_s = 10.0
 shutdown_timeout_s = 10.0
 
 [robot]
-# Shared motion settings for Elfin and Dobot in center and planar.
+# Shared motion settings for Elfin and Dobot in align-coil, center and planar.
 # Robot identity and Elfin protocol selection belong in .env.
 
 # Maximum time allowed for a robot movement to complete.
@@ -128,6 +128,13 @@ socket_timeout_s = 3.0
 # A move completes only when idle and within both target tolerances.
 position_tolerance_mm = 0.1
 orientation_tolerance_deg = 0.1
+
+[coil_alignment]
+# Absolute TCP angles in degrees for align-coil only. The target keeps the
+# current TCP X/Y/Z. Verify the tool frame and clearance before rotating.
+rx_deg = 0.0
+ry_deg = 0.0
+rz_deg = 0.0
 
 [centering]
 # First X/Y displacement tested by the feedback centering algorithm.
