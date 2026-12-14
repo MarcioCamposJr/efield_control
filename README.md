@@ -118,6 +118,11 @@ effective settings used for that run.
 
 ## Operational commands
 
+**Dobot users** should clear the workspace before any robot connection,
+including the connection check. The program can power on and enable the arm
+automatically. Confirm that mode 3 means power off on your firmware and
+select TCP/IP control on the controller.
+
 Check all four configured device connections without running an experiment:
 
 ```powershell
@@ -135,13 +140,17 @@ passed. One failure does not skip the other checks. All connections are closed.
 The exit code is 0 when every device passes, 1 if a device check fails, or 2 if
 configuration cannot be loaded.
 
-The robot check connects and reads its TCP pose. For a disabled, fault-free
-Dobot, it sends `EnableRobot()` through TCP/IP and waits for feedback confirming
-enabled and idle. It keeps the existing control mode and leaves the robot
-enabled after disconnecting; it does not send movement or disable commands.
-If Dobot feedback reports an
-invalid operating state, it shows that TCP/feedback connected, prints the state
-flags, and reads `GetErrorID()` before closing. This remains `FAIL` because the
+The robot check connects and reads the TCP pose. As in other Dobot routines,
+it automatically sends `PowerOn()` in mode 3 and `EnableRobot()` in mode 4
+when the error, running and enabled flags are all zero. It waits for fresh
+feedback after each command and skips both commands if already enabled and
+idle. The check sends no movement commands and leaves the arm enabled after
+disconnecting. If communication fails, verify the arm state at the controller
+before trying again.
+
+If Dobot feedback reports an invalid operating state, the check shows that
+TCP/feedback connected, prints the state flags, and reads `GetErrorID()`
+before closing. This remains `FAIL` because the
 robot is not ready to operate; alarms are never cleared automatically.
 The microcontroller check sends only `PING` and requires `PONG`;
 opening USB serial may reset the board, so a timed-out first PING is retried once.
@@ -575,10 +584,10 @@ from efield_control.drivers.red_pitaya import scpi
 ```
 
 For Dobot CR/Nova V3, set `EFIELD_ROBOT_TYPE=dobot` in `.env`.
-Both manufacturers use `EFIELD_ROBOT_HOST`. Dobot uses
-the existing controller frames and requires the robot to be enabled and idle;
-ordinary experiment connections do not enable it or clear alarms automatically.
-The connection example explicitly enables a fault-free, disabled Dobot. See
+Both manufacturers use `EFIELD_ROBOT_HOST`. Dobot keeps the existing controller
+frames. Alignment, centering, planar mapping and robot checks automatically
+power on and enable the arm as needed at connection time. They never clear
+alarms or try to re-enable a disabled arm during a run. See
 [Dobot driver details](efield_control/drivers/robots/dobot/README.md) for protocol
 scope and movement checks. Elfin remains the default. Robot selection is not
 accepted in TOML or CLI arguments. `EFIELD_ELFIN_USE_NEW_API` also belongs in

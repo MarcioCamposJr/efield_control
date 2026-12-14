@@ -16,23 +16,27 @@ including its 1440-byte feedback layout. The reference repository is not importe
   `disconnect`, `current_pose`, `move_to`, and `stop`.
 - `__init__.py`: public exports.
 
-Construction does not connect. `connect()` requires valid feedback from an
-already enabled, idle controller. It does not call `EnableRobot`, `ClearError`,
-`PowerOn`, `User`, `Tool`, or `SpeedFactor`. No host network configuration,
-environment setup, or installation is performed.
+## Automatic startup
 
-Connection diagnostics may use `connect(require_ready=False)` to inspect a
-faulted or disabled controller and read `GetErrorID()`. Pose reads and movement
-still check readiness. State exceptions include mode, error, enable, and running
-flags so communication failures can be distinguished from controller alarms.
+Clear the workspace and confirm that mode 3 means power off on your firmware
+before connecting. The controller must be on and in TCP/IP mode. Constructing
+the adapter opens no sockets. `connect()` calls `ensure_ready()` automatically.
 
-`enable()` is a separate explicit operation: it sends `EnableRobot()` via the
-dashboard channel only for a disabled, fault-free controller, then waits for
-new feedback showing enabled and idle. It uses `movement_timeout_s` as its
-confirmation deadline. It sends no load parameters or control-mode commands
-and never calls PowerOn, ClearError, or movement commands. An already
-enabled, idle robot requires no command. The connection example calls this
-operation and leaves the robot enabled after closing the sockets.
+| Feedback | Action |
+| --- | --- |
+| Mode 3, disabled, stopped, no fault | Send `PowerOn()` once and wait for mode 4 or an enabled, idle mode 5. |
+| Mode 4, disabled, stopped, no fault | Send `EnableRobot()` once and wait for an enabled, idle mode 5. |
+| Mode 5, enabled, stopped, no fault | Continue without sending a command. |
+| Other initial states | Abort startup and close the connection. |
+
+Each command requires a successful reply and fresh feedback within
+`movement_timeout_s`. Startup sends no movement, alarm reset or control-mode
+commands. The arm stays enabled after disconnect. Pose reads and movements
+check controller state without attempting to restore power or enable the arm.
+
+`connect(require_ready=False)` opens the diagnostic channels without activation.
+The connection example then calls the same `ensure_ready()` so it can query
+`GetErrorID()` before closing if the controller reports an invalid state.
 
 ## Selection
 
@@ -56,11 +60,9 @@ python -m efield_control.cli center --confirm-hardware MOVE_AND_FIRE
 python -m efield_control.cli planar --confirm-hardware MOVE_AND_FIRE
 ```
 
-The operator must prepare the controller in TCP/IP mode. Normal experiments
-require it to be enabled already; the connection example can enable it through
-TCP/IP when powered and fault-free. Poses use the active tool/user frame: XYZ in mm and
-RX/RY/RZ in degrees. The driver leaves those frames unchanged; review them so
-the sensor pose and map origin refer to the intended frame.
+Poses use the active tool/user frame with XYZ in mm and RX/RY/RZ in degrees.
+The driver leaves those frames unchanged. Verify that the sensor pose and
+map origin refer to the intended frame.
 
 ## Motion and failure behavior
 
@@ -83,8 +85,8 @@ frames, motion accuracy, and stop behavior still require hardware validation.
 
 ## Check an idle movement connection
 
-With the robot already enabled and space verified for a 1 mm displacement in
-positive X and back, run these tests separately from the repository root:
+Verify clearance for automatic startup and a 1 mm displacement in positive X
+and back. Run these tests separately from the repository root.
 
 ```bash
 python examples/check_dobot_idle.py --dx-mm 1 --wait-s 0 --confirm-hardware MOVE_ONLY
