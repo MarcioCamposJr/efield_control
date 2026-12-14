@@ -65,6 +65,7 @@ class ScriptedClient:
     def __init__(self, states):
         self.states, self.moves = list(states), []
         self.stops, self.connected = 0, False
+        self.power_requests = 0
         self.enable_requests = 0
         self.connection = self
 
@@ -87,6 +88,9 @@ class ScriptedClient:
 
     def stop_robot(self):
         self.stops += 1
+
+    def power_on(self):
+        self.power_requests += 1
 
     def enable_robot(self):
         self.enable_requests += 1
@@ -182,6 +186,16 @@ class DobotProtocolTests(unittest.TestCase):
         self.assertEqual(sockets[0].sent, [b"GetErrorID()"])
         self.assertEqual(sockets[1].sent, [])
 
+    def test_power_on_uses_dashboard_and_reports_rejection_or_disconnect(self):
+        connection, sockets = self.connection(dashboard=[b"0,{},PowerOn();"])
+        connection.power_on()
+        self.assertEqual(sockets[0].sent, [b"PowerOn()"])
+        self.assertEqual(sockets[1].sent, [])
+        for reply, error in ((b"-1,{},PowerOn();", DobotCommandError), (b"", ConnectionError)):
+            connection, _ = self.connection(dashboard=[reply])
+            with self.assertRaisesRegex(error, "PowerOn"):
+                connection.power_on()
+
     def test_enable_uses_only_dashboard_and_requires_success(self):
         connection, sockets = self.connection(dashboard=[b"0,{},EnableRobot();"])
         connection.enable_robot()
@@ -228,14 +242,54 @@ class DobotAdapterTests(unittest.TestCase):
         self.assertEqual(client.moves, [(list(target), 10)])
         self.assertEqual(client.stops, 0)
 
-    def test_disabled_or_faulted_connect_closes_without_enabling_or_clearing(self):
-        for feedback in (state(mode=4, enabled=False), state(mode=9, error=True)):
+    def test_connect_only_sends_missing_startup_commands(self):
+        off = state(mode=3, enabled=False)
+        disabled = state(mode=4, enabled=False)
+        for states, commands in (
+            ([off, disabled, state()], [call.power_on(), call.enable_robot()]),
+            ([off, state()], [call.power_on()]),
+            ([disabled, state()], [call.enable_robot()]),
+            ([state()], []),
+        ):
+            with self.subTest(states=states):
+                adapter, client = self.adapter(states)
+                with patch.object(client, "connection") as dashboard:
+                    adapter.connect()
+                self.assertEqual(dashboard.mock_calls, commands)
+                self.assertTrue(client.connected)
+                self.assertEqual(client.moves, [])
+
+    def test_unsafe_connect_closes_without_power_enabling_or_clearing(self):
+        for feedback in (
+            state(mode=9, error=True), state(mode=3, enabled=False, error=True),
+            state(mode=4, enabled=True), state(mode=5, enabled=False), state(mode=6),
+            state(mode=7, running=True), state(mode=4, enabled=False, running=True),
+        ):
             adapter, client = self.adapter([feedback])
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(DobotStateError):
                 adapter.connect()
             self.assertFalse(client.connected)
+            self.assertEqual(client.power_requests, 0)
+            self.assertEqual(client.enable_requests, 0)
             self.assertEqual(client.moves, [])
             self.assertEqual(client.stops, 0)
+
+    def test_connect_closes_on_missing_confirmation_and_never_retries(self):
+        for mode, counts in ((3, (1, 0)), (4, (0, 1))):
+            adapter, client = self.adapter([state(mode=mode, enabled=False)])
+            with self.assertRaises(TimeoutError):
+                adapter.connect()
+            self.assertFalse(client.connected)
+            self.assertEqual((client.power_requests, client.enable_requests), counts)
+
+    def test_disabled_after_connect_blocks_motion_without_reactivation(self):
+        adapter, client = self.adapter([state(), state(mode=4, enabled=False)])
+        adapter.connect()
+        with self.assertRaises(DobotStateError):
+            adapter.move_to(Pose(1, 0, 0))
+        self.assertEqual(client.power_requests, 0)
+        self.assertEqual(client.enable_requests, 0)
+        self.assertEqual(client.moves, [])
 
     def test_diagnostic_connect_allows_inspection_but_still_blocks_motion(self):
         fault = state(mode=9, error=True)
@@ -248,6 +302,48 @@ class DobotAdapterTests(unittest.TestCase):
             adapter.move_to(Pose(10, 0, 0))
         self.assertEqual(client.moves, [])
         adapter.disconnect()
+
+    def test_power_on_waits_for_new_feedback_before_enable(self):
+        off = state(mode=3, enabled=False)
+        disabled = state(mode=4, enabled=False)
+        adapter, client = self.adapter([off, off, state(mode=1, enabled=False), disabled, disabled, state()])
+        with patch.object(client, "feedback", wraps=client.feedback) as feedback:
+            self.assertTrue(adapter.power_on())
+            self.assertGreater(feedback.call_args_list[1].kwargs["after"], 0)
+        self.assertEqual(client.power_requests, 1)
+        self.assertEqual(client.enable_requests, 0)
+        self.assertTrue(adapter.enable())
+        self.assertEqual(client.enable_requests, 1)
+        self.assertEqual(client.moves, [])
+
+    def test_power_on_skips_powered_and_rejects_unsafe_states(self):
+        for current in (state(mode=4, enabled=False), state()):
+            adapter, client = self.adapter([current])
+            self.assertFalse(adapter.power_on())
+            self.assertEqual(client.power_requests, 0)
+        for current in (
+            state(mode=3, enabled=False, error=True), state(mode=3, enabled=False, running=True),
+            state(mode=3, enabled=True), state(mode=1, enabled=False), state(mode=6), state(mode=9),
+        ):
+            adapter, client = self.adapter([current])
+            with self.assertRaises(DobotStateError):
+                adapter.power_on()
+            self.assertEqual(client.power_requests, 0)
+
+    def test_power_on_does_not_retry_or_enable_on_fault_or_timeout(self):
+        off = state(mode=3, enabled=False)
+        for failure in (state(mode=9, error=True), TimeoutError("no feedback")):
+            adapter, client = self.adapter([off, failure])
+            with self.assertRaises((DobotStateError, TimeoutError)):
+                adapter.power_on()
+            self.assertEqual(client.power_requests, 1)
+            self.assertEqual(client.enable_requests, 0)
+        adapter, client = self.adapter([])
+        adapter.movement_timeout_s = 0.005
+        client.feedback = lambda **kwargs: off
+        with self.assertRaisesRegex(TimeoutError, "power-on confirmation"):
+            adapter.power_on()
+        self.assertEqual(client.power_requests, 1)
 
     def test_enable_waits_for_new_enabled_idle_feedback_without_moving(self):
         disabled = state(mode=4, enabled=False)

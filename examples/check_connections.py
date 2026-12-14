@@ -3,12 +3,13 @@
 Reads the existing TOML, .env, and calibration files. No motion, acquisition
 arming, capacitor charging, or pulse commands are sent. mTMS is checked by
 starting and closing an API device/session. No environment setup is performed.
-The Dobot check explicitly enables a disabled, fault-free robot through TCP/IP
-and leaves it enabled after closing the sockets. It does not change control mode.
+The Dobot check automatically powers on and enables the arm when needed.
+Clear the workspace first. The arm stays enabled after the check.
 """
 
 from __future__ import annotations
 
+import argparse
 import socket
 import sys
 import time
@@ -82,8 +83,14 @@ def check_robot(config: ProjectConfig) -> str:
             robot.connect(require_ready=False)
         else:
             robot.connect()
+        activation = ""
         try:
-            enabled_now = hardware.robot_type == "dobot" and robot.enable()
+            if hardware.robot_type == "dobot":
+                powered, enabled = robot.ensure_ready()
+                if powered:
+                    activation = "power-on confirmed; "
+                if enabled:
+                    activation += "enabled via TCP/IP; "
             pose = robot.current_pose()
         except DobotStateError as error:
             try:
@@ -94,7 +101,6 @@ def check_robot(config: ProjectConfig) -> str:
             raise RuntimeError(
                 f"TCP connections and feedback OK; controller not ready: {error} {detail}"
             ) from error
-        activation = "enabled via TCP/IP; " if enabled_now else ""
         return (f"{hardware.robot_type}: {activation}TCP pose received "
                 f"(X={pose.x_mm:g}, Y={pose.y_mm:g}, Z={pose.z_mm:g} mm)")
 
@@ -178,7 +184,8 @@ def check_connections(
     return results
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    argparse.ArgumentParser(description=__doc__).parse_args(argv)
     try:
         # Resolve files from this checkout even when the IDE uses another cwd.
         config = load_project_config(
@@ -190,6 +197,7 @@ def main() -> int:
     except (OSError, ValueError) as error:
         print(f"Configuration error: {error}")
         return 2
+
     def report(result: ConnectionResult) -> None:
         status = "OK" if result.success else "FAIL"
         print(f"[{status:4}] {result.device}: {result.detail}")

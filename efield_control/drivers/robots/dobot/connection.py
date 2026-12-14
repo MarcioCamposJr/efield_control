@@ -17,6 +17,8 @@ from typing import Callable
 
 
 class RobotStatus(IntEnum):
+    INITIALIZING = 1
+    POWER_OFF = 3  # Verify this mapping on the installed V3 firmware.
     DISABLED = 4
     IDLE = 5
     RUNNING = 7
@@ -113,7 +115,7 @@ class DobotConnection:
                 sock.settimeout(remaining)
                 chunk = sock.recv(4096)
                 if not chunk:
-                    raise ConnectionError("Dobot closed the command connection.")
+                    raise ConnectionError(f"Dobot closed the command connection during {command}.")
                 response.extend(chunk)
                 if len(response) > 65536:
                     raise DobotCommandError("Dobot command reply is too long.")
@@ -130,6 +132,10 @@ class DobotConnection:
     def get_error_id(self) -> str:
         """Read controller/joint alarm IDs without clearing or resetting them."""
         return self._command("dashboard", "GetErrorID()")
+
+    def power_on(self) -> None:
+        """Request arm power via the TCP dashboard."""
+        self._command("dashboard", "PowerOn()")
 
     def enable_robot(self) -> None:
         """Enable the robot via TCP dashboard without changing its control mode."""

@@ -2,7 +2,8 @@
 
 Run separately with --wait-s 0 and --wait-s 20. Moves by --dx-mm in the active
 Cartesian X axis, then returns only if the outbound movement succeeds. Requires
-an already enabled robot and clear space for both movements. No pulses or
+clear space for both movements. Connecting automatically powers on and
+enables the Dobot if needed. No pulses or
 acquisition; reads this checkout's existing configuration and calibration files.
 """
 

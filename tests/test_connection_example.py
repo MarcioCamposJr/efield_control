@@ -66,6 +66,7 @@ class ConnectionExampleTests(unittest.TestCase):
         for kind, factory_name in (("elfin", "ElfinRobotAdapter"), ("dobot", "DobotRobotAdapter")):
             config = replace(self.config, hardware=replace(self.config.hardware, robot_type=kind))
             robot = Mock()
+            robot.ensure_ready.return_value = (False, False)
             robot.current_pose.return_value = Pose(1, 2, 3)
             with patch.object(example, factory_name, return_value=robot):
                 self.assertIn(kind, example.check_robot(config))
@@ -75,27 +76,58 @@ class ConnectionExampleTests(unittest.TestCase):
             robot.move_to.assert_not_called()
             robot.stop.assert_not_called()
             if kind == "dobot":
-                robot.enable.assert_called_once()
+                robot.ensure_ready.assert_called_once()
             else:
-                robot.enable.assert_not_called()
+                robot.ensure_ready.assert_not_called()
 
-    def test_dobot_example_explicitly_enables_then_reads_pose_and_leaves_enabled(self):
+    def test_dobot_example_enables_then_reads_pose_and_leaves_enabled(self):
         config = replace(self.config, hardware=replace(self.config.hardware, robot_type="dobot"))
         robot = Mock()
-        robot.enable.return_value = True
+        robot.ensure_ready.return_value = (False, True)
         robot.current_pose.return_value = Pose(1, 2, 3)
         with patch.object(example, "DobotRobotAdapter", return_value=robot):
             self.assertIn("enabled via TCP/IP", example.check_robot(config))
         self.assertEqual([call[0] for call in robot.mock_calls], [
-            "connect", "enable", "current_pose", "disconnect",
+            "connect", "ensure_ready", "current_pose", "disconnect",
         ])
         robot.move_to.assert_not_called()
         robot.disable.assert_not_called()
 
+    def test_power_on_and_enable_run_without_arguments_before_pose(self):
+        config = replace(self.config, hardware=replace(self.config.hardware, robot_type="dobot"))
+        robot = Mock()
+        robot.ensure_ready.return_value = (True, True)
+        robot.current_pose.return_value = Pose(1, 2, 3)
+        output = io.StringIO()
+        with (
+            patch.object(example, "load_project_config", return_value=config),
+            patch.object(example, "DobotRobotAdapter", return_value=robot),
+            patch.object(example, "check_microcontroller"),
+            patch.object(example, "check_red_pitaya"),
+            patch.object(example, "check_mtms"),
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(example.main([]), 0)
+        self.assertIn("power-on confirmed", output.getvalue())
+        self.assertIn("enabled via TCP/IP", output.getvalue())
+        self.assertEqual([call[0] for call in robot.mock_calls], [
+            "connect", "ensure_ready", "current_pose", "disconnect",
+        ])
+
+    def test_power_on_disconnect_prevents_pose_read(self):
+        config = replace(self.config, hardware=replace(self.config.hardware, robot_type="dobot"))
+        robot = Mock()
+        robot.ensure_ready.side_effect = ConnectionError("closed during PowerOn()")
+        with patch.object(example, "DobotRobotAdapter", return_value=robot):
+            with self.assertRaisesRegex(ConnectionError, "PowerOn"):
+                example.check_robot(config)
+        robot.current_pose.assert_not_called()
+        robot.disconnect.assert_called_once()
+
     def test_dobot_enable_fault_queries_alarms_and_disconnects(self):
         config = replace(self.config, hardware=replace(self.config.hardware, robot_type="dobot"))
         robot = Mock()
-        robot.enable.side_effect = DobotStateError("controller fault")
+        robot.ensure_ready.side_effect = DobotStateError("controller fault")
         robot.get_error_id.return_value = "{[123]}"
         with patch.object(example, "DobotRobotAdapter", return_value=robot):
             with self.assertRaisesRegex(RuntimeError, "GetErrorID"):
@@ -116,6 +148,7 @@ class ConnectionExampleTests(unittest.TestCase):
     def test_dobot_controller_fault_reports_connection_and_alarm_ids(self):
         config = replace(self.config, hardware=replace(self.config.hardware, robot_type="dobot"))
         robot = Mock()
+        robot.ensure_ready.return_value = (False, False)
         robot.current_pose.side_effect = DobotStateError("controller error (robot_mode=9, error_status=1)")
         robot.get_error_id.return_value = "{[123],[],[],[],[],[],[]}"
         with patch.object(example, "DobotRobotAdapter", return_value=robot):
@@ -131,6 +164,7 @@ class ConnectionExampleTests(unittest.TestCase):
     def test_alarm_query_failure_preserves_original_controller_fault(self):
         config = replace(self.config, hardware=replace(self.config.hardware, robot_type="dobot"))
         robot = Mock()
+        robot.ensure_ready.return_value = (False, False)
         robot.current_pose.side_effect = DobotStateError("controller error (robot_mode=9)")
         robot.get_error_id.side_effect = TimeoutError("no alarm response")
         with patch.object(example, "DobotRobotAdapter", return_value=robot):
@@ -235,7 +269,7 @@ class ConnectionExampleTests(unittest.TestCase):
         with patch.object(example, "load_project_config", return_value=self.config):
             with patch.object(example, "check_connections", side_effect=check):
                 with contextlib.redirect_stdout(output):
-                    self.assertEqual(example.main(), 1)
+                    self.assertEqual(example.main([]), 1)
         self.assertIn("[OK  ] Robot", output.getvalue())
         self.assertIn("[FAIL] mTMS", output.getvalue())
         self.assertIn("Devices that passed: Robot", output.getvalue())
@@ -245,13 +279,13 @@ class ConnectionExampleTests(unittest.TestCase):
         with patch.object(example, "load_project_config", return_value=self.config):
             with patch.object(example, "check_connections", return_value=results):
                 with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(example.main(), 0)
+                    self.assertEqual(example.main([]), 0)
 
     def test_configuration_failure_does_not_attempt_device_checks(self):
         with patch.object(example, "load_project_config", side_effect=ValueError("invalid TOML")):
             with patch.object(example, "check_connections") as check:
                 with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(example.main(), 2)
+                    self.assertEqual(example.main([]), 2)
         check.assert_not_called()
 
 

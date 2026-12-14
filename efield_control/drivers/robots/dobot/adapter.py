@@ -16,7 +16,7 @@ class DobotStateError(RuntimeError):
 
 
 class DobotRobotAdapter:
-    """Expose poses and blocking moves; enabling is an explicit separate operation."""
+    """Power on and enable on connection, then enforce readiness for each move."""
 
     def __init__(
         self,
@@ -59,15 +59,15 @@ class DobotRobotAdapter:
             raise DobotStateError(f"Dobot is already executing a movement ({state}).")
 
     def connect(self, *, require_ready: bool = True) -> None:
-        """Connect and normally require readiness; diagnostics may inspect a faulted robot.
+        """Connect and prepare the arm unless opening a diagnostic connection.
 
-        require_ready=False only skips the initial readiness check. Pose access
+        require_ready=False skips automatic power-on and enabling. Pose access
         and movement still enforce their controller state checks.
         """
         try:
             self._robot.connect()
             if require_ready:
-                self._check_state(self._robot.feedback())
+                self.ensure_ready()
         except BaseException:
             self._robot.disconnect()
             raise
@@ -79,20 +79,49 @@ class DobotRobotAdapter:
         """Read active alarms over the dashboard connection without changing state."""
         return self._robot.connection.get_error_id()
 
+    def ensure_ready(self) -> tuple[bool, bool]:
+        """Return whether PowerOn and EnableRobot were sent, in that order."""
+        powered, feedback = self._power_on()
+        return powered, self._enable(feedback)
+
+    def power_on(self) -> bool:
+        """Request power once from mode 3 and wait for disabled or ready feedback."""
+        powered, _ = self._power_on()
+        return powered
+
+    def _power_on(self) -> tuple[bool, DobotFeedback]:
+        feedback = self._robot.feedback()
+        sent = False
+        deadline = time.monotonic() + self.movement_timeout_s
+        while not (feedback.error or feedback.running or feedback.enabled):
+            if feedback.robot_mode == RobotStatus.DISABLED:
+                return sent, feedback
+            if not sent and feedback.robot_mode == RobotStatus.POWER_OFF:
+                self._robot.connection.power_on()
+                sent = True
+            elif not sent or feedback.robot_mode not in {RobotStatus.POWER_OFF, RobotStatus.INITIALIZING}:
+                break
+            after = time.monotonic()
+            remaining = deadline - after
+            if remaining <= 0:
+                raise TimeoutError("Timed out waiting for Dobot power-on confirmation.")
+            feedback = self._robot.feedback(after=after, timeout_s=remaining)
+        self._check_state(feedback)
+        return sent, feedback
+
     def enable(self) -> bool:
         """Enable an idle, fault-free controller and wait for fresh ready feedback.
 
         Returns True if EnableRobot was sent, False if already enabled. This
         does not power on the arm, clear alarms, change control mode, or move.
-        Use connect(require_ready=False) first when the robot is disabled.
         """
-        feedback = self._robot.feedback()
-        if feedback.error or feedback.robot_mode == RobotStatus.ERROR:
+        return self._enable(self._robot.feedback())
+
+    def _enable(self, feedback: DobotFeedback) -> bool:
+        if (feedback.robot_mode != RobotStatus.DISABLED or feedback.error
+                or feedback.running or feedback.enabled):
             self._check_state(feedback)
-        if feedback.robot_mode == RobotStatus.IDLE and feedback.enabled and not feedback.running:
             return False
-        if feedback.robot_mode not in {RobotStatus.DISABLED, RobotStatus.IDLE} or feedback.running:
-            self._check_state(feedback)
 
         deadline = time.monotonic() + self.movement_timeout_s
         self._robot.connection.enable_robot()
