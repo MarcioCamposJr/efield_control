@@ -15,6 +15,8 @@ import time
 from collections.abc import Iterable
 from contextlib import ExitStack
 from dataclasses import asdict, replace
+from datetime import timedelta
+from math import ceil
 from typing import Any
 
 from .acquisition import AcquisitionService, AcquisitionSettings
@@ -225,9 +227,17 @@ def _robot(args: argparse.Namespace) -> CartesianRobot:
     raise ValueError("Robot type must be 'elfin' or 'dobot'.")
 
 
-def _print_measurement(point: str, measurement: Measurement) -> None:
+def _print_measurement(
+    point: str, measurement: Measurement, progress: tuple[int, int, float] | None = None
+) -> None:
+    prefix = ""
+    if progress is not None:
+        step, total, started = progress
+        seconds_per_point = (time.monotonic() - started) / step
+        remaining = timedelta(seconds=ceil(seconds_per_point * (total - step)))
+        prefix = f"[Step {step}/{total} ({step / total:.2%})] [Remaining ~{remaining}] "
     print(
-        f"[{point}] CH1 p-p={measurement.p2p_ch1_v:.6g} V | "
+        f"{prefix}[{point}] CH1 p-p={measurement.p2p_ch1_v:.6g} V | "
         f"CH2 p-p={measurement.p2p_ch2_v:.6g} V | "
         f"M={measurement.magnitude_v:.6g} V | repetitions={measurement.repetitions}",
         flush=True,
@@ -409,7 +419,9 @@ def run_planar(args: argparse.Namespace) -> int:
         origin = robot.current_pose()
         _check_run_control(args)
         # The map yields one point at a time; this loop saves each result.
-        for point, pose, measurement in PlanarMapping(robot, service).run(origin, points):
+        results = PlanarMapping(robot, service).run(origin, points)
+        started = time.monotonic()
+        for step, (point, pose, measurement) in enumerate(results, start=1):
             store.append(
                 MeasurementLocation(
                     mode="planar",
@@ -424,6 +436,7 @@ def run_planar(args: argparse.Namespace) -> int:
                 f"planar {point.row},{point.column} "
                 f"X={pose.x_mm:.3f} Y={pose.y_mm:.3f} Z={pose.z_mm:.3f} mm",
                 measurement,
+                progress=(step, len(points), started),
             )
             _check_run_control(args)
         print(f"Planar map completed: {store.run_directory}")
@@ -492,7 +505,9 @@ def run_circular(args: argparse.Namespace) -> int:
         mtms_pulse = _mtms_if_requested(args)
         service = _service(args, acquisition, controller, mtms_pulse)
         _check_run_control(args)
-        for point, measurement in CircularMapping(positioner, service).run(points):
+        results = CircularMapping(positioner, service).run(points)
+        started = time.monotonic()
+        for step, (point, measurement) in enumerate(results, start=1):
             store.append(
                 MeasurementLocation(
                     mode="circular",
@@ -506,6 +521,7 @@ def run_circular(args: argparse.Namespace) -> int:
                 f"circular {point.row},{point.column} "
                 f"base={point.base_deg:.3f} inclination={point.inclination_deg:.3f} deg",
                 measurement,
+                progress=(step, len(points), started),
             )
             _check_run_control(args)
         print(f"Circular map completed: {store.run_directory}")

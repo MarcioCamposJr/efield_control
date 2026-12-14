@@ -70,6 +70,9 @@ def test_planar_acquires_grid_from_current_pose_without_centering(
     monkeypatch.setattr(cli, "RedPitayaAcquisition", Mock(return_value=device))
     monkeypatch.setattr(cli, "SerialMotorController", Mock(return_value=controller))
 
+    clock = Mock()
+    clock.monotonic.side_effect = range(100, 171, 10)
+    monkeypatch.setattr(cli, "time", clock)
     assert acquire_planar(["--confirm-hardware", "MOVE_AND_FIRE"]) == (130 if interrupted else 0)
 
     expected_xy = [(9, 18), (10, 18), (11, 18), (11, 22), (10, 22), (9, 22)]
@@ -86,6 +89,8 @@ def test_planar_acquires_grid_from_current_pose_without_centering(
     output = capsys.readouterr().out
     assert output.count("CH1 p-p=1 V | CH2 p-p=0.5 V") == len(rows)
     assert "[planar 0,0 X=9.000 Y=18.000 Z=30.000 mm]" in output
+    assert "[Step 1/6 (16.67%)] [Remaining ~0:00:50]" in output
+    assert ("[Step 6/6 (100.00%)]" in output) == (not interrupted)
     if interrupted:
         robot.stop.assert_called_once()
     else:
@@ -139,6 +144,8 @@ def test_circular_acquires_calibrated_angles_without_robot_or_sensor_centering(
     output = capsys.readouterr().out
     assert output.count("CH1 p-p=1 V | CH2 p-p=0.5 V") == len(rows)
     assert "[circular 0,0 base=-10.000 inclination=-5.000 deg]" in output
+    assert "[Step 1/4 (25.00%)]" in output
+    assert ("[Step 4/4 (100.00%)] [Remaining ~0:00:00]" in output) == (not interrupted)
     device.close.assert_called_once()
     controller.close.assert_called_once()
 

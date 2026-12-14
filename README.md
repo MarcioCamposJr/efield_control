@@ -220,6 +220,10 @@ terminal, with its position or angles, CH1/CH2 peak-to-peak values in volts,
 combined magnitude, and repetition count. With multiple repetitions, the values
 are the medians used by the algorithm, printed after all repetitions at the point
 have completed; this is not a continuous oscilloscope stream.
+Planar and circular maps prefix each measurement with the number of saved
+points, grid size, completion percentage and estimated time remaining, e.g.
+`[Step 3/12 (25.00%)] [Remaining ~0:01:30]`. The estimate uses the average
+elapsed time per saved point, including any pauses.
 For the IDE Run button, add `--confirm-hardware MOVE_AND_FIRE` to the script
 arguments. Without it the operation is blocked before connecting to hardware.
 
