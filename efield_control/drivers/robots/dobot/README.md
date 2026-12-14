@@ -22,13 +22,17 @@ Clear the workspace and confirm that mode 3 means power off on your firmware
 before connecting. The controller must be on and in TCP/IP mode. Constructing
 the adapter opens no sockets. After starting the feedback reader, the client
 waits two seconds and requires recent feedback. The adapter then calls
-`ensure_ready()` automatically.
+`ensure_ready()` automatically. Before activation, it queries `RobotMode()`
+on port 29999 and checks it against a fresh feedback frame. If the dashboard
+disconnects during this read, the driver replaces only that socket and repeats
+the query once. A second failure or conflicting modes aborts startup before
+any speed or movement command. Activation and movement commands are never retried.
 
 | Feedback | Action |
 | --- | --- |
 | Mode 3, disabled, stopped, no fault | Send `PowerOn()` once and wait for mode 4 or an enabled, idle mode 5. |
 | Mode 4, disabled, stopped, no fault | Send `EnableRobot()` once and wait for an enabled, idle mode 5. |
-| Mode 5, enabled, stopped, no fault | Continue without sending a command. |
+| Mode 5, enabled, stopped, no fault | Continue without activation commands. |
 | Other initial states | Abort startup and close the connection. |
 
 Each command requires a successful reply and fresh feedback within

@@ -81,16 +81,21 @@ class DobotRobotAdapter:
 
     def ensure_ready(self) -> tuple[bool, bool]:
         """Return whether PowerOn and EnableRobot were sent, in that order."""
-        powered, feedback = self._power_on()
+        mode = self._robot.connection.get_robot_mode()
+        feedback = self._robot.feedback(after=time.monotonic())
+        if mode != feedback.robot_mode:
+            raise DobotStateError(
+                f"Dobot dashboard reports mode {mode}, feedback reports mode {feedback.robot_mode}."
+            )
+        powered, feedback = self._power_on(feedback)
         return powered, self._enable(feedback)
 
     def power_on(self) -> bool:
         """Request power once from mode 3 and wait for disabled or ready feedback."""
-        powered, _ = self._power_on()
+        powered, _ = self._power_on(self._robot.feedback())
         return powered
 
-    def _power_on(self) -> tuple[bool, DobotFeedback]:
-        feedback = self._robot.feedback()
+    def _power_on(self, feedback: DobotFeedback) -> tuple[bool, DobotFeedback]:
         sent = False
         deadline = time.monotonic() + self.movement_timeout_s
         while not (feedback.error or feedback.running or feedback.enabled):

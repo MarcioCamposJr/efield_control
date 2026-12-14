@@ -89,6 +89,9 @@ class ScriptedClient:
     def stop_robot(self):
         self.stops += 1
 
+    def get_robot_mode(self):
+        return self.states[0].robot_mode
+
     def power_on(self):
         self.power_requests += 1
 
@@ -311,10 +314,20 @@ class DobotAdapterTests(unittest.TestCase):
             with self.subTest(states=states):
                 adapter, client = self.adapter(states)
                 with patch.object(client, "connection") as dashboard:
+                    dashboard.get_robot_mode.return_value = states[0].robot_mode
                     adapter.connect()
-                self.assertEqual(dashboard.mock_calls, commands)
+                self.assertEqual(dashboard.mock_calls, [call.get_robot_mode(), *commands])
                 self.assertTrue(client.connected)
                 self.assertEqual(client.moves, [])
+
+    def test_inconsistent_dashboard_and_feedback_block_activation(self):
+        adapter, client = self.adapter([state(mode=3, enabled=False)])
+        with patch.object(client, "get_robot_mode", return_value=5):
+            with self.assertRaisesRegex(DobotStateError, "mode 5.*mode 3"):
+                adapter.connect()
+        self.assertFalse(client.connected)
+        self.assertEqual((client.power_requests, client.enable_requests), (0, 0))
+        self.assertEqual(client.moves, [])
 
     def test_unsafe_connect_closes_without_power_enabling_or_clearing(self):
         for feedback in (
