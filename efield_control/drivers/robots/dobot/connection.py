@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+import select
 import socket
 import struct
 import time
@@ -115,7 +116,8 @@ class DobotConnection:
                 sock.settimeout(remaining)
                 chunk = sock.recv(4096)
                 if not chunk:
-                    raise ConnectionError(f"Dobot closed the command connection during {command}.")
+                    detail = f"Partial reply: {bytes(response[:256])!r}" if response else "No reply received."
+                    raise ConnectionError(f"Dobot closed the command connection during {command}. {detail}")
                 response.extend(chunk)
                 if len(response) > 65536:
                     raise DobotCommandError("Dobot command reply is too long.")
@@ -148,7 +150,12 @@ class DobotConnection:
         if not 1 <= speed_percent <= 100:
             raise ValueError("Dobot speed percentage must be between 1 and 100.")
         coordinates = ",".join(format(value, ".12g") for value in target)
-        self._command("dashboard", f"SpeedFactor({speed_percent})")
+        # Match tms-robot-control: speed and motion share the same command stream.
+        self._command("movement", f"SpeedFactor({speed_percent})")
+        # ResetRobot still needs the dashboard. Detect a pending EOF without sending a command.
+        dashboard = self._socket("dashboard")
+        if select.select([dashboard], [], [], 0)[0] and not dashboard.recv(1, socket.MSG_PEEK):
+            raise ConnectionError("Dobot dashboard closed before MovL. ResetRobot is unavailable.")
         self._command("movement", f"MovL({coordinates})")
 
     def stop_robot(self) -> None:

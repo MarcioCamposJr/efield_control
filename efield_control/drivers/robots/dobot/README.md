@@ -70,10 +70,21 @@ map origin refer to the intended frame.
 
 ## Motion and failure behavior
 
-Before each movement, `SpeedFactor(N)` is sent on the dashboard channel and must
-succeed before `MovL(x,y,z,rx,ry,rz)` is sent on the movement channel. This matches
-the commands in the user's validated `tms-robot-control` Dobot driver. The speed
-factor changes the controller's global rate and is not restored on disconnect.
+As in `tms-robot-control`, the driver sends `SpeedFactor(N)` and then
+`MovL(x,y,z,rx,ry,rz)` on the same movement connection (30003). The
+[CR protocol](https://docs.trossenrobotics.com/dobot_cr_cobots_docs/tcpip_protocol/functions.html#speedfactor)
+lists 29999 for `SpeedFactor`, so verify compatibility with the controller.
+An error, missing reply or mismatched echo blocks movement without retry.
+The speed factor changes the controller's global rate and persists on disconnect.
+
+The [Dobot TCP FAQ](https://github.com/Dobot-Arm/TCP-IP-ROS-6AXis#faq)
+documents a single client on port 29999. If feedback works but the dashboard
+closes, check for another controller client and confirm TCP/IP control mode.
+Feedback on port 30004 alone cannot establish that the dashboard is available.
+Before sending `MovL`, the driver checks for a closed dashboard socket because
+`ResetRobot()` uses that connection. This passive check cannot guarantee that
+the controller will accept a stop command.
+
 A zero error code confirms acceptance, not completion. `move_to()` requires new
 feedback showing an idle controller at the target, within both tolerances, then waits for settling and
 rechecks the pose before returning. A target already reached is a no-op.

@@ -146,27 +146,43 @@ class DobotProtocolTests(unittest.TestCase):
             with self.assertRaises((ConnectionError, TimeoutError)):
                 connection.get_feedback()
 
+    def movement_connection(self, replies):
+        dashboard, peer = socket.socketpair()
+        self.addCleanup(peer.close)
+        movement = FakeSocket(replies)
+        sockets = iter([dashboard, movement, FakeSocket()])
+        connection = DobotConnection("unused", socket_factory=lambda *a, **kw: next(sockets))
+        connection.connect()
+        self.addCleanup(connection.close)
+        return connection, peer, movement
+
     def test_command_reads_fragmented_reply_and_sets_global_speed_before_moving(self):
         command = "MovL(1,2,3,4,5,6)"
-        connection, sockets = self.connection(
-            dashboard=[b"0,{},SpeedFactor(10);"],
-            movement=[b"0,{},", command.encode(), b";"],
-        )
+        connection, _, movement = self.movement_connection([
+            b"0,{},Speed", b"Factor(10);", b"0,{},", command.encode(), b";",
+        ])
         with patch.object(connection, "_command", wraps=connection._command) as send:
             connection.move_linear([1, 2, 3, 4, 5, 6], 10)
         self.assertEqual(send.call_args_list, [
-            call("dashboard", "SpeedFactor(10)"), call("movement", command),
+            call("movement", "SpeedFactor(10)"), call("movement", command),
         ])
-        self.assertEqual(sockets[1].sent, [command.encode()])
-        self.assertEqual(sockets[0].sent, [b"SpeedFactor(10)"])
+        self.assertEqual(movement.sent, [b"SpeedFactor(10)", command.encode()])
+
+    def test_closed_stop_channel_blocks_motion_even_if_speed_succeeds(self):
+        connection, peer, movement = self.movement_connection([b"0,{},SpeedFactor(10);"])
+        peer.close()
+        with self.assertRaisesRegex(ConnectionError, "dashboard closed before MovL"):
+            connection.move_linear([1, 2, 3, 4, 5, 6], 10)
+        self.assertEqual(movement.sent, [b"SpeedFactor(10)"])
 
     def test_speed_failure_prevents_movement(self):
         for chunks in ([b"-1,{},SpeedFactor(10);"], [b"bad;"], [], [socket.timeout("timeout")]):
             with self.subTest(chunks=chunks):
-                connection, sockets = self.connection(dashboard=chunks)
+                connection, sockets = self.connection(movement=chunks)
                 with self.assertRaises((DobotCommandError, ConnectionError, TimeoutError)):
                     connection.move_linear([1, 2, 3, 4, 5, 6], 10)
-                self.assertEqual(sockets[1].sent, [])
+                self.assertEqual(sockets[0].sent, [])
+                self.assertEqual(sockets[1].sent, [b"SpeedFactor(10)"])
 
     def test_error_malformed_and_mismatched_replies_raise(self):
         for reply in (b"-1,{},ResetRobot();", b"bad;", b"0,{},Other();"):
@@ -179,6 +195,15 @@ class DobotProtocolTests(unittest.TestCase):
             connection, _ = self.connection(dashboard=chunks)
             with self.assertRaises((ConnectionError, TimeoutError)):
                 connection.stop_robot()
+
+    def test_alarm_query_distinguishes_empty_and_unterminated_replies(self):
+        for chunks, detail in (([], "No reply received"),
+                               ([b"Control Mode ", b"Is Not Tcp"], "Control Mode Is Not Tcp")):
+            connection, sockets = self.connection(dashboard=chunks)
+            with self.assertRaisesRegex(ConnectionError, f"GetErrorID.*{detail}"):
+                connection.get_error_id()
+            self.assertEqual(sockets[0].sent, [b"GetErrorID()"])
+            self.assertEqual(sockets[1].sent, [])
 
     def test_alarm_query_accepts_nested_payload_without_state_changes(self):
         connection, sockets = self.connection(dashboard=[b"0,{{123},{}},", b"GetErrorID();"])
